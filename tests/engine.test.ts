@@ -31,4 +31,32 @@ describe('固定步长与边沿输入', () => {
     // 5 秒的 dt 只能推进 0.05s = 3 个 tick
     expect(engine.time).toBeLessThanOrEqual(0.05 + 1e-6);
   });
+
+  it('144Hz 的 0 tick 帧也不会吞掉老师粉笔单击', () => {
+    const engine = new GameEngine({ playerRole: 'teacher', teammateAI: false });
+    engine.advance(1 / 144, { ...IDLE_INPUT, throwChalk: true });
+    expect(engine.teacher.stamina).toBe(100);
+    engine.advance(1 / 144, IDLE_INPUT);
+    engine.advance(1 / 144, IDLE_INPUT);
+    expect(engine.teacher.stamina).toBe(82);
+    expect(engine.drainEvents().filter((e) => e.type === 'chalk_thrown')).toHaveLength(1);
+  });
+
+  it('一帧多个 tick 时逮捕只消费一次，不会随后误抓旁边 NPC', () => {
+    const engine = new GameEngine({ playerRole: 'teacher', withNpcs: true, teammateAI: false });
+    const s = engine.pranksters[0];
+    const npc = engine.students.find((o) => o.role === 'npc');
+    if (!npc) throw new Error('缺少 NPC 测试目标');
+    engine.teacher.position = { x: 5, y: 0, z: 10.6 };
+    s.position = { x: 5, y: 0, z: 11 };
+    s.posture = 'stunned';
+    s.stunTimer = 2.5;
+    npc.position = { x: 5, y: 0, z: 11 };
+
+    engine.advance(0.05, { ...IDLE_INPUT, arrest: true });
+    const events = engine.drainEvents();
+    expect(events.filter((e) => e.type === 'arrest')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'misjudge')).toHaveLength(0);
+    expect(s.posture).toBe('escort');
+  });
 });

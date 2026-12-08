@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CCTV } from '../data/teachers';
 import { buildClassroom } from './ClassroomBuilder';
 import { buildDesks } from './DeskInstancer';
 import type {
@@ -34,10 +35,20 @@ export interface SceneView {
     position: Vec3;
     rotationY: number;
     isWritingBoard: boolean;
+    /** 玩家老师第一人称不画自己的身体 */
+    visible: boolean;
   };
   students: readonly StudentView[];
+  /** 老师模式统一学生配色，不能靠模型颜色直接看穿捣蛋学生身份 */
+  disguisePranksters: boolean;
   projectiles: readonly ProjectileEntity[];
   smokes: readonly SmokeZone[];
+}
+
+export interface CctvFeedView {
+  position: Vec3;
+  yaw: number;
+  pitch: number;
 }
 
 const PROJECTILE_POOL = 24;
@@ -100,6 +111,25 @@ export class SceneRenderer {
   private readonly colorNpc = new THREE.Color(0x6f7f9a);
   private readonly colorPrankster = new THREE.Color(0x2f6fdf);
   private readonly colorSkin = new THREE.Color(0xe8c39e);
+  private readonly cctvCamera = new THREE.PerspectiveCamera(CCTV.verticalFovDeg, CCTV.width / CCTV.height, 0.06, 60);
+  private readonly cctvTarget = new THREE.WebGLRenderTarget(CCTV.width, CCTV.height, {
+    depthBuffer: true,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+  });
+  private readonly cctvBlitScene = new THREE.Scene();
+  private readonly cctvBlitCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
+  private readonly cctvBlitMaterial = new THREE.MeshBasicMaterial({
+    map: this.cctvTarget.texture,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  private readonly cctvSize = new THREE.Vector2();
+  private readonly cctvViewport = new THREE.Vector4();
+  private readonly cctvScissor = new THREE.Vector4();
+  private cctvLastMs = -Infinity;
+  private cctvFeedIndex = 0;
 
   constructor(canvas: HTMLCanvasElement, colliders: readonly ColliderBox[], desks: readonly DeskDef[]) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -109,6 +139,14 @@ export class SceneRenderer {
     // near = 0.06：贴墙/趴桌时避免近裁剪面穿入模型
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.06, 60);
     this.camera.rotation.order = 'YXZ';
+
+    // CCTV 先渲染到固定分辨率纹理，再每帧贴到主画布；否则主画面的 autoClear 会抹掉 8Hz 小窗。
+    this.cctvCamera.rotation.order = 'YXZ';
+    this.cctvTarget.texture.colorSpace = THREE.SRGBColorSpace;
+    this.cctvBlitCamera.position.z = 1;
+    const cctvQuadGeo = new THREE.PlaneGeometry(2, 2);
+    this.cctvBlitScene.add(new THREE.Mesh(cctvQuadGeo, this.cctvBlitMaterial));
+    this.disposables.push(this.cctvTarget, cctvQuadGeo, this.cctvBlitMaterial);
 
     this.scene.add(new THREE.AmbientLight(0xffffff, 1.1));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
@@ -195,7 +233,7 @@ export class SceneRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  private updateStudents(students: readonly StudentView[]): void {
+  private updateStudents(students: readonly StudentView[], disguisePranksters: boolean): void {
     const d = this.dummy;
     let n = 0;
     let hands = 0;
@@ -210,7 +248,10 @@ export class SceneRenderer {
       d.scale.set(spec.w, spec.h, spec.d);
       d.updateMatrix();
       this.bodies.setMatrixAt(n, d.matrix);
-      this.bodies.setColorAt(n, s.role === 'prankster' ? this.colorPrankster : this.colorNpc);
+      this.bodies.setColorAt(
+        n,
+        !disguisePranksters && s.role === 'prankster' ? this.colorPrankster : this.colorNpc,
+      );
 
       const headY =
         spec.headY +
@@ -254,18 +295,57 @@ export class SceneRenderer {
     if (this.hands.instanceColor) this.hands.instanceColor.needsUpdate = true;
   }
 
-  render(view: SceneView): void {
+  private renderCctv(feeds: readonly CctvFeedView[], nowMs: number): void {
+    if (nowMs - this.cctvLastMs >= 1000 / CCTV.fps) {
+      this.cctvLastMs = nowMs;
+      const feed = feeds[this.cctvFeedIndex++ % feeds.length];
+      this.cctvCamera.position.set(feed.position.x, feed.position.y, feed.position.z);
+      this.cctvCamera.rotation.set(feed.pitch, feed.yaw, 0);
+      this.renderer.setRenderTarget(this.cctvTarget);
+      const teacherVisible = this.teacherGroup.visible;
+      // 第一人称主画面隐藏玩家老师身体，但监控里应能看到讲台上的老师。
+      this.teacherGroup.visible = true;
+      this.renderer.render(this.scene, this.cctvCamera);
+      this.teacherGroup.visible = teacherVisible;
+      this.renderer.setRenderTarget(null);
+    }
+    this.blitCctv();
+  }
+
+  /** 把 8Hz 更新的纹理每个主帧贴到右下角，避免闪烁。 */
+  private blitCctv(): void {
+    const size = this.renderer.getSize(this.cctvSize);
+    const width = Math.min(CCTV.width, Math.max(1, size.x - 24));
+    const height = width * (CCTV.height / CCTV.width);
+    const x = Math.max(12, size.x - width - 12);
+    const y = 12;
+    const viewport = this.renderer.getViewport(this.cctvViewport);
+    const scissor = this.renderer.getScissor(this.cctvScissor);
+    const scissorTest = this.renderer.getScissorTest();
+
+    this.renderer.setScissorTest(true);
+    this.renderer.setViewport(x, y, width, height);
+    this.renderer.setScissor(x, y, width, height);
+    this.renderer.render(this.cctvBlitScene, this.cctvBlitCamera);
+
+    this.renderer.setViewport(viewport);
+    this.renderer.setScissor(scissor);
+    this.renderer.setScissorTest(scissorTest);
+  }
+
+  render(view: SceneView, cctvFeeds: readonly CctvFeedView[] = [], nowMs = performance.now()): void {
     this.camera.position.set(view.eye.x, view.eye.y, view.eye.z);
     this.camera.rotation.set(view.pitch, view.yaw, 0);
 
     const t = view.teacher;
+    this.teacherGroup.visible = t.visible;
     this.teacherGroup.position.set(t.position.x, t.position.y, t.position.z);
     this.teacherGroup.rotation.y = t.rotationY;
     // 写板书时抬手
     this.teacherArm.rotation.x = t.isWritingBoard ? -2.1 : 0;
     this.teacherArm.position.y = t.isWritingBoard ? 1.42 : 1.2;
 
-    this.updateStudents(view.students);
+    this.updateStudents(view.students, view.disguisePranksters);
 
     for (let i = 0; i < this.projectileMeshes.length; i++) {
       const mesh = this.projectileMeshes[i];
@@ -299,6 +379,7 @@ export class SceneRenderer {
     }
 
     this.renderer.render(this.scene, this.camera);
+    if (cctvFeeds.length > 0) this.renderCctv(cctvFeeds, nowMs);
   }
 
   dispose(): void {

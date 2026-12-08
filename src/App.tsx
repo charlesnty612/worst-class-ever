@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { buildColliders, buildDesks } from './data/maps';
+import { buildColliders, buildDesks, SEAT_FACING_YAW } from './data/maps';
+import { BOARD_DUTY, TEACHER_MODE } from './data/teachers';
 import { ITEMS, ITEM_SLOTS } from './data/items';
-import { GameEngine, isFreePosture } from './core/GameEngine';
+import { DEFAULT_CONFIG, GameEngine, isFreePosture } from './core/GameEngine';
 import { isEscapeWindowOpen } from './core/DetentionSystem';
+import { CctvSystem } from './core/CctvSystem';
 import { InputController } from './renderer/InputController';
 import { SceneRenderer } from './renderer/SceneRenderer';
 import { INITIAL_HUD, useHud, type HudState } from './store/hud';
 import type { EngineEvent, StudentPosture } from './types/game';
 
 type PlayMode = 'idle' | 'locked' | 'fallback';
+type PlayerRole = 'teacher' | 'prankster';
 
 interface EndedState {
   winner: 'teacher' | 'prankster';
@@ -44,6 +47,7 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
   const endedRef = useRef(false);
   const [matchKey, setMatchKey] = useState(0);
+  const [role, setRole] = useState<PlayerRole>('prankster');
   const [mode, setMode] = useState<PlayMode>('idle');
   const [canResume, setCanResume] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
@@ -52,10 +56,16 @@ export default function App() {
 
   // 每开一局换一台新引擎；渲染循环只认 engineRef，不用重建渲染器
   useEffect(() => {
-    engineRef.current = new GameEngine();
+    const engine = new GameEngine({ playerRole: role });
+    engineRef.current = engine;
     endedRef.current = false;
-    useHud.setState(INITIAL_HUD);
-  }, [matchKey]);
+    inputRef.current?.resetView(role === 'teacher' ? Math.PI : SEAT_FACING_YAW);
+    useHud.setState({
+      ...INITIAL_HUD,
+      role,
+      targetScore: engine.match.targetPrankScore,
+    });
+  }, [matchKey, role]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -109,43 +119,54 @@ export default function App() {
       toastTimer = window.setTimeout(() => setToast(null), 1400);
     };
 
-    const nameOf = (engine: GameEngine, id: string): string =>
-      engine.findStudent(id)?.name ?? '同学';
+    const labelOf = (engine: GameEngine, id: string): string => {
+      const s = engine.findStudent(id);
+      if (!s) return '同学';
+      return engine.match.playerRole === 'teacher' ? '座位 ' + (s.seatIndex + 1) : s.name;
+    };
 
     /** 事件 → 提示文字。返回 null 的事件不打扰玩家。 */
     const eventToast = (engine: GameEngine, ev: EngineEvent): string | null => {
-      const me = engine.activeStudent.id;
+      const teacherMode = engine.match.playerRole === 'teacher';
+      const me = teacherMode ? '' : engine.activeStudent.id;
       switch (ev.type) {
         case 'student_hit':
-          return ev.studentId === me ? '被粉笔击中！' : nameOf(engine, ev.studentId) + ' 被粉笔击中';
+          return ev.studentId === me ? '被粉笔击中！' : labelOf(engine, ev.studentId) + ' 被粉笔击中';
         case 'arrest':
-          return ev.studentId === me ? '被抓住了！' : nameOf(engine, ev.studentId) + ' 被抓了';
+          return ev.studentId === me ? '被抓住了！' : labelOf(engine, ev.studentId) + ' 被抓了';
         case 'detention_start':
           return ev.studentId === me
             ? '罚站 30 秒：老师写板书时按住 E 开溜，或按 Tab 切队友来救你'
-            : nameOf(engine, ev.studentId) + ' 被押到讲台边罚站';
+            : labelOf(engine, ev.studentId) + ' 被押到讲台边罚站';
         case 'escape':
-          return ev.studentId === me ? '开溜成功（-80 分）' : nameOf(engine, ev.studentId) + ' 开溜成功';
+          return ev.studentId === me ? '开溜成功（-80 分）' : labelOf(engine, ev.studentId) + ' 开溜成功';
         case 'rescue':
-          return nameOf(engine, ev.studentId) + ' 被救回来了';
+          return labelOf(engine, ev.studentId) + ' 被救回来了';
         case 'expelled':
-          return nameOf(engine, ev.studentId) + ' 被请家长，退场';
+          return labelOf(engine, ev.studentId) + ' 被请家长，退场';
         case 'switch_student':
-          return '灵魂切到 ' + nameOf(engine, ev.studentId);
+          return '灵魂切到 ' + labelOf(engine, ev.studentId);
         case 'switch_denied':
           return '没有可切换的自由队友';
         case 'item_used':
-          return '扔出 ' + ITEMS[ev.item].name;
+          return teacherMode ? null : '扔出 ' + ITEMS[ev.item].name;
         case 'item_empty':
-          return ITEMS[ev.item].name + ' 用完了';
+          return teacherMode ? null : ITEMS[ev.item].name + ' 用完了';
         case 'smoke':
           return '烟雾弹起效：视线被挡住';
         case 'teacher_blind':
-          return '老师被闪瞎了！';
+          return teacherMode ? '你被闪光弹致盲！' : '老师被闪瞎了！';
+        case 'misjudge':
+          return '冤枉好学生！-45 体力';
+        case 'board_duty_done':
+          return '一段板书完成，板书期限已重置';
+        case 'board_duty_overdue':
+          return '教导主任巡查警告：-25 体力';
         case 'task_done':
-          return (ev.studentId === me ? '得手 +' : nameOf(engine, ev.studentId) + ' 得手 +') + ev.score;
+          if (teacherMode) return '有学生作案得手 +' + ev.score;
+          return (ev.studentId === me ? '得手 +' : labelOf(engine, ev.studentId) + ' 得手 +') + ev.score;
         case 'chalk_thrown':
-          return '粉笔飞来！';
+          return teacherMode ? null : '粉笔飞来！';
         default:
           return null;
       }
@@ -162,7 +183,7 @@ export default function App() {
         }
 
         for (const ev of engine.drainEvents()) {
-          if (ev.type === 'switch_student') {
+          if (ev.type === 'switch_student' && engine.match.playerRole === 'prankster') {
             // 切人 / 被救回后把视角对齐到新角色
             const s = engine.findStudent(ev.studentId);
             if (s) input.resetView(s.rotationY);
@@ -173,20 +194,34 @@ export default function App() {
         if (engine.consumeStandUpDenied()) showToast('桌底无法站立');
 
         // 「粉笔停笔警示」：写字声骤停意味着老师转身了（走事件通道，不受 HUD 节流影响）
-        if (wasWriting && !engine.teacher.isWritingBoard) {
+        if (engine.match.playerRole === 'prankster' && wasWriting && !engine.teacher.isWritingBoard) {
           showToast('粉笔声停了——老师转身了！');
         }
         wasWriting = engine.teacher.isWritingBoard;
 
         const s = engine.activeStudent;
+        const teacherMode = engine.match.playerRole === 'teacher';
+        const cctvFeeds = teacherMode
+          ? engine.cctvSystem.cameras.filter((cam) => cam.active).map((cam) => {
+              const dx = cam.lookAt.x - cam.position.x;
+              const dy = cam.lookAt.y - cam.position.y;
+              const dz = cam.lookAt.z - cam.position.z;
+              return {
+                position: cam.position,
+                yaw: CctvSystem.yawOf(cam),
+                pitch: Math.atan2(dy, Math.hypot(dx, dz)),
+              };
+            })
+          : [];
         renderer.render({
-          eye: { x: s.position.x, y: s.position.y + engine.eyeHeight(), z: s.position.z },
+          eye: engine.cameraEye(),
           yaw: input.yaw,
           pitch: input.pitch,
           teacher: {
             position: engine.teacher.position,
             rotationY: engine.teacher.rotationY,
             isWritingBoard: engine.teacher.isWritingBoard,
+            visible: !teacherMode,
           },
           students: engine.students.map((st) => ({
             id: st.id,
@@ -197,11 +232,12 @@ export default function App() {
             headLowered: st.headLowered,
             role: st.role,
             npcPose: st.npcPose,
-            isActive: st.id === s.id,
+            isActive: !teacherMode && st.id === s.id,
           })),
           projectiles: engine.projectiles.active,
           smokes: engine.smokes,
-        });
+          disguisePranksters: teacherMode,
+        }, cctvFeeds, now);
 
         if (engine.match.phase === 'ended' && !endedRef.current) {
           endedRef.current = true;
@@ -234,27 +270,28 @@ export default function App() {
         if (hudTimer >= 1 / 15) {
           hudTimer = 0;
           const next: HudState = {
+            role: engine.match.playerRole,
             timeRemaining: engine.match.timeRemaining,
             score: engine.match.prankScore,
             targetScore: engine.match.targetPrankScore,
-            taskName: engine.taskName,
-            taskProgress: s.taskProgress,
-            suspicion: s.suspicionLevel,
+            taskName: teacherMode ? '—' : engine.taskName,
+            taskProgress: teacherMode ? 0 : s.taskProgress,
+            suspicion: teacherMode ? 0 : s.suspicionLevel,
             teacherStamina: engine.teacher.stamina,
-            posture: s.posture,
-            detentionTimer: s.detentionTimer,
-            escapeProgress: s.escapeProgress,
-            rescueProgress: s.rescueProgress,
-            escapeWindow: isEscapeWindowOpen(engine.teacher),
+            posture: teacherMode ? 'walking' : s.posture,
+            detentionTimer: teacherMode ? 0 : s.detentionTimer,
+            escapeProgress: teacherMode ? 0 : s.escapeProgress,
+            rescueProgress: teacherMode ? 0 : s.rescueProgress,
+            escapeWindow: !teacherMode && isEscapeWindowOpen(engine.teacher),
             teacherWriting: engine.teacher.isWritingBoard,
-            caughtCount: s.caughtCount,
-            activeName: s.name,
-            items: ITEM_SLOTS.map((id) => ({
+            caughtCount: teacherMode ? 0 : s.caughtCount,
+            activeName: teacherMode ? '你（老师）' : s.name,
+            items: teacherMode ? [] : ITEM_SLOTS.map((id) => ({
               id,
               name: ITEMS[id].name,
               left: s.inventory[id] ?? 0,
             })),
-            teammates: engine.pranksters.map((p) => ({
+            teammates: teacherMode ? [] : engine.pranksters.map((p) => ({
               id: p.id,
               name: p.name,
               posture: p.posture,
@@ -262,9 +299,24 @@ export default function App() {
               canSwitch: p.id !== s.id && isFreePosture(p.posture),
               caughtCount: p.caughtCount,
             })),
+            boardDutyRemaining: Math.max(0, BOARD_DUTY.maxSec - engine.teacher.boardDutyTimer),
+            boardWriteProgress: engine.boardWriteProgress,
+            boardOverdue: engine.isBoardDutyOverdue,
+            lectureProgress: engine.teacher.lectureProgress,
+            chalkCooldown: engine.teacher.chalkCooldown,
+            eraserCooldown: engine.teacher.eraserCooldown,
+            misjudgeStun: engine.teacher.misjudgeStunTimer,
+            blindTimer: engine.teacher.blindTimer,
+            flagged: teacherMode
+              ? engine.pranksters
+                  .filter((p) => p.suspicionLevel >= 20)
+                  .sort((a, b) => b.suspicionLevel - a.suspicionLevel)
+                  .slice(0, 6)
+                  .map((p) => ({ seatNo: p.seatIndex + 1, suspicion: p.suspicionLevel }))
+              : [],
             fps: fpsValue,
-            x: s.position.x,
-            z: s.position.z,
+            x: teacherMode ? engine.teacher.position.x : s.position.x,
+            z: teacherMode ? engine.teacher.position.z : s.position.z,
           };
           useHud.setState(next);
         }
@@ -290,6 +342,21 @@ export default function App() {
     setMode('fallback');
   };
 
+  const selectRole = (next: PlayerRole): void => {
+    if (next === role && !ended) return;
+    setEnded(null);
+    setRole(next);
+    useHud.setState({
+      ...INITIAL_HUD,
+      role: next,
+      targetScore: next === 'teacher' ? TEACHER_MODE.targetScore : DEFAULT_CONFIG.targetScore,
+    });
+    setMode('idle');
+    inputRef.current?.deactivateFallback();
+    inputRef.current?.resetView(next === 'teacher' ? Math.PI : SEAT_FACING_YAW);
+    setMatchKey((k) => k + 1);
+  };
+
   const restart = (): void => {
     setEnded(null);
     setMode('idle');
@@ -304,48 +371,104 @@ export default function App() {
       <div className={panel + ' top-3 left-3'}>
         <div>{'剩余 ' + hud.timeRemaining.toFixed(0) + 's'}</div>
         <div>{'捣蛋分 ' + hud.score + ' / ' + hud.targetScore}</div>
-        <div>{'当前 ' + hud.activeName + ' · ' + POSTURE_LABEL[hud.posture]}</div>
-        <div>{'被抓 ' + hud.caughtCount + ' 次（第 3 次退场）'}</div>
+        <div>{hud.role === 'teacher' ? '阵营：严厉老师' : '阵营：捣蛋学生'}</div>
+        {hud.role === 'teacher' ? (
+          <div>{'板书总进度 ' + hud.lectureProgress.toFixed(0) + '%'}</div>
+        ) : (
+          <>
+            <div>{'当前 ' + hud.activeName + ' · ' + POSTURE_LABEL[hud.posture]}</div>
+            <div>{'被抓 ' + hud.caughtCount + ' 次（第 3 次退场）'}</div>
+          </>
+        )}
         <div>{'FPS ' + hud.fps.toFixed(0)}</div>
         <div className='opacity-60'>{'x=' + hud.x.toFixed(2) + ' z=' + hud.z.toFixed(2)}</div>
       </div>
 
-      {/* 右上：队友（Tab 切人） */}
-      <div className={panel + ' top-3 right-3 min-w-[180px]'}>
-        <div className='mb-1 opacity-70'>捣蛋小队（Tab 切人）</div>
-        {hud.teammates.map((t) => (
-          <div
-            key={t.id}
-            className={
-              'flex items-center justify-between gap-3 ' +
-              (t.isActive ? 'text-sky-300 font-semibold' : t.canSwitch ? 'text-white' : 'text-white/40')
-            }
-          >
-            <span>{t.name + (t.isActive ? '（你）' : '')}</span>
-            <span>{POSTURE_LABEL[t.posture]}</span>
-          </div>
-        ))}
-        <div className='mt-1 text-[11px] opacity-60'>灰掉的是罚站 / 押送 / 退场，不能切</div>
-      </div>
-
-      {/* 中上：暴露度 */}
-      <div className={panel + ' top-3 left-1/2 min-w-[260px] -translate-x-1/2 text-center'}>
-        <div>{'暴露度 ' + hud.suspicion.toFixed(0) + '%'}</div>
-        <div className='relative mt-1 h-2.5 w-full overflow-hidden rounded-full bg-white/20'>
-          <div
-            className={'h-full ' + exposureColor(hud.suspicion)}
-            style={{ width: Math.min(100, hud.suspicion) + '%' }}
-          />
-          <div className='absolute top-0 left-[60%] h-full w-0.5 bg-white/70' />
+      {/* 右上：学生看队友，老师只看监控座位号 */}
+      {hud.role === 'teacher' ? (
+        <div className={panel + ' top-3 right-3 min-w-[190px]'}>
+          <div className='mb-1 opacity-70'>CCTV 可疑座位</div>
+          {hud.flagged.length === 0 && <div className='text-white/45'>暂无异常</div>}
+          {hud.flagged.map((f) => (
+            <div key={f.seatNo} className='flex items-center justify-between gap-4'>
+              <span>{'座位 ' + f.seatNo}</span>
+              <span className={f.suspicion >= 80 ? 'text-red-300' : 'text-amber-200'}>
+                {f.suspicion.toFixed(0) + '%'}
+              </span>
+            </div>
+          ))}
+          <div className='mt-1 text-[11px] opacity-60'>只显示座位号，不泄露捣蛋学生姓名</div>
         </div>
-        <div className='text-[11px] opacity-75'>60% 老师走近 · 100% 追捕</div>
-        <div className='mt-0.5 text-[12px] opacity-85'>{'老师体力 ' + hud.teacherStamina.toFixed(0)}</div>
-        {hud.teacherWriting && (
-          <div className='text-[12px] text-emerald-300'>黑板传来写字声（安全窗口）</div>
+      ) : (
+        <div className={panel + ' top-3 right-3 min-w-[180px]'}>
+          <div className='mb-1 opacity-70'>捣蛋小队（Tab 切人）</div>
+          {hud.teammates.map((t) => (
+            <div
+              key={t.id}
+              className={
+                'flex items-center justify-between gap-3 ' +
+                (t.isActive ? 'text-sky-300 font-semibold' : t.canSwitch ? 'text-white' : 'text-white/40')
+              }
+            >
+              <span>{t.name + (t.isActive ? '（你）' : '')}</span>
+              <span>{POSTURE_LABEL[t.posture]}</span>
+            </div>
+          ))}
+          <div className='mt-1 text-[11px] opacity-60'>灰掉的是罚站 / 押送 / 退场，不能切</div>
+        </div>
+      )}
+
+      {/* 中上：学生暴露度 / 老师板书硬约束 */}
+      <div className={panel + ' top-3 left-1/2 min-w-[280px] -translate-x-1/2 text-center'}>
+        {hud.role === 'teacher' ? (
+          <>
+            <div className={hud.boardOverdue ? 'text-red-300' : hud.boardDutyRemaining <= 8 ? 'text-amber-300' : ''}>
+              {hud.boardOverdue ? '板书已超时：回讲台按住 R' : '板书期限 ' + hud.boardDutyRemaining.toFixed(0) + 's'}
+            </div>
+            <div className='mt-1 h-2.5 w-full overflow-hidden rounded-full bg-white/20'>
+              <div className='h-full bg-emerald-400' style={{ width: hud.boardWriteProgress * 100 + '%' }} />
+            </div>
+            <div className='mt-1 text-[12px] opacity-85'>
+              {hud.teacherWriting ? '板书中：体力恢复，学生可能趁机开溜' : '每 35 秒写完一段 4 秒板书 · 面向黑板按住 R'}
+            </div>
+            <div className='mt-1 text-[12px]'>{'老师体力 ' + hud.teacherStamina.toFixed(0) + ' / 100'}</div>
+          </>
+        ) : (
+          <>
+            <div>{'暴露度 ' + hud.suspicion.toFixed(0) + '%'}</div>
+            <div className='relative mt-1 h-2.5 w-full overflow-hidden rounded-full bg-white/20'>
+              <div
+                className={'h-full ' + exposureColor(hud.suspicion)}
+                style={{ width: Math.min(100, hud.suspicion) + '%' }}
+              />
+              <div className='absolute top-0 left-[60%] h-full w-0.5 bg-white/70' />
+            </div>
+            <div className='text-[11px] opacity-75'>60% 老师走近 · 100% 追捕</div>
+            <div className='mt-0.5 text-[12px] opacity-85'>{'老师体力 ' + hud.teacherStamina.toFixed(0)}</div>
+            {hud.teacherWriting && (
+              <div className='text-[12px] text-emerald-300'>黑板传来写字声（安全窗口）</div>
+            )}
+          </>
         )}
       </div>
 
-      {/* 底部：任务 + 道具 */}
+      {/* 底部：学生任务道具 / 老师武器与操作 */}
+      {hud.role === 'teacher' ? (
+        <div className={panel + ' bottom-4 left-1/2 min-w-[430px] -translate-x-1/2 text-center'}>
+          <div className='flex justify-center gap-4 text-[13px]'>
+            <span className={hud.chalkCooldown <= 0 ? 'text-emerald-300' : 'text-white/50'}>
+              {'左键粉笔 ' + (hud.chalkCooldown <= 0 ? '就绪' : hud.chalkCooldown.toFixed(1) + 's') + ' · 18 体力'}
+            </span>
+            <span className={hud.eraserCooldown <= 0 ? 'text-emerald-300' : 'text-white/50'}>
+              {'右键黑板擦 ' + (hud.eraserCooldown <= 0 ? '就绪' : hud.eraserCooldown.toFixed(1) + 's') + ' · 35 体力'}
+            </span>
+          </div>
+          <div className='mt-2 text-[12px] opacity-85'>
+            WASD 移动 · Shift 冲刺 · E 逮捕被击晕者 · 面向黑板按住 R 写板书 · ESC 暂停
+          </div>
+          <div className='mt-1 text-[11px] text-amber-200/80'>未击晕就按 E 一律误抓：扣 45 体力并僵直 1.5 秒</div>
+        </div>
+      ) : (
       <div className={panel + ' bottom-4 left-1/2 min-w-[320px] -translate-x-1/2 text-center'}>
         <div>{hud.taskName + ' ' + hud.taskProgress.toFixed(0) + '%'}</div>
         <div className='mt-1 h-2.5 w-full overflow-hidden rounded-full bg-white/20'>
@@ -389,6 +512,33 @@ export default function App() {
           </div>
         )}
       </div>
+      )}
+
+      {hud.role === 'teacher' && (
+        <>
+          <div className='pointer-events-none fixed top-1/2 left-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 text-center text-xl leading-5 text-white/85'>+</div>
+          <div className='pointer-events-none fixed right-3 bottom-3 h-36 w-64 border border-red-400/60 bg-transparent font-mono text-[11px] text-red-300'>
+            <div className='flex justify-between bg-black/45 px-1.5 py-0.5'>
+              <span>REC ● CCTV</span>
+              <span>双探头轮巡 · 8 Hz</span>
+            </div>
+            <div className='absolute right-1 bottom-1 opacity-70'>256 × 144</div>
+          </div>
+        </>
+      )}
+
+      {hud.role === 'teacher' && hud.blindTimer > 0 && (
+        <div
+          className='pointer-events-none fixed inset-0 bg-white'
+          style={{ opacity: Math.min(0.95, hud.blindTimer / 3) }}
+        />
+      )}
+
+      {hud.misjudgeStun > 0 && (
+        <div className='pointer-events-none fixed top-[38%] left-1/2 -translate-x-1/2 text-3xl font-bold text-red-500 drop-shadow-lg'>
+          冤枉好学生！-45 体力
+        </div>
+      )}
 
       {toast && (
         <div className='pointer-events-none fixed bottom-32 left-1/2 -translate-x-1/2 rounded bg-red-700/90 px-4 py-2 text-[14px] text-white'>
@@ -424,18 +574,38 @@ export default function App() {
 
       {!ended && mode === 'idle' && (
         <div className='fixed inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-[15px] text-white'>
-          <div className='text-xl font-semibold'>我带过的最差一届 · Slice 2</div>
+          <div className='text-xl font-semibold'>我带过的最差一届 · Slice 3</div>
           <div className='max-w-xl text-center text-[13px] opacity-85'>
-            {'目标：下课前团队攒够 ' + hud.targetScore + ' 捣蛋分。你是 4 名捣蛋学生之一，' +
-              '另外 3 名是 AI 队友——光靠他们不够，你必须自己出力。'}
+            {role === 'teacher'
+              ? '目标：阻止 4 名 AI 捣蛋学生在下课前拿到 ' + hud.targetScore + ' 分。观察人群、监控可疑座位、避免误抓，并按时写板书恢复体力。'
+              : '目标：下课前团队攒够 ' + hud.targetScore + ' 捣蛋分。你是 4 名捣蛋学生之一，另外 3 名是 AI 队友——光靠他们不够，你必须自己出力。'}
           </div>
+          <div className='flex gap-2'>
+            <button
+              type='button'
+              onClick={() => selectRole('prankster')}
+              className={'cursor-pointer rounded-md border px-4 py-2 text-[14px] ' + (role === 'prankster' ? 'border-sky-300 bg-sky-600 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
+            >
+              扮演捣蛋学生
+            </button>
+            <button
+              type='button'
+              onClick={() => selectRole('teacher')}
+              className={'cursor-pointer rounded-md border px-4 py-2 text-[14px] ' + (role === 'teacher' ? 'border-amber-300 bg-amber-700 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
+            >
+              扮演严厉老师
+            </button>
+          </div>
+          {hud.timeRemaining < 239.9 && (
+            <div className='text-[12px] text-amber-300'>切换阵营会放弃当前对局并重新开课</div>
+          )}
           <button
             type='button'
             disabled={!canResume}
             onClick={() => inputRef.current?.requestLock()}
             className={'rounded-md border-none px-6 py-2.5 text-base text-white ' + (canResume ? 'cursor-pointer bg-sky-600' : 'cursor-not-allowed bg-neutral-600')}
           >
-            {canResume ? '点击进入教室' : '请稍候…'}
+            {canResume ? (role === 'teacher' ? '点击进入教室（老师）' : '点击进入教室（学生）') : '请稍候…'}
           </button>
           <button
             type='button'
@@ -444,9 +614,10 @@ export default function App() {
           >
             不锁定鼠标进入（按住左键拖动转视角）
           </button>
-          <div className='text-[13px] opacity-85'>
-            WASD 移动 · F 落座/起身 · C 匍匐/起身 · Q 微探头 · E 偷吃/开溜/拍肩救人 · 右键记笔记 ·
-            Tab 切人 · 1/2/3 道具 · ESC 暂停
+          <div className='max-w-2xl text-center text-[13px] opacity-85'>
+            {role === 'teacher'
+              ? 'WASD 移动 · Shift 冲刺 · 左键粉笔 · 右键黑板擦 · E 逮捕被击晕者 · 面向黑板按住 R 板书 · ESC 暂停'
+              : 'WASD 移动 · F 落座/起身 · C 匍匐/起身 · Q 微探头 · E 偷吃/开溜/拍肩救人 · 右键记笔记 · Tab 切人 · 1/2/3 道具 · ESC 暂停'}
           </div>
         </div>
       )}

@@ -20,6 +20,13 @@ export const TEACHERS: Record<DifficultyLevel, TeacherDifficulty> = {
 
 export const TEACHER_MOVE = { walk: 2.4, sprint: 4.2 } as const;
 
+/**
+ * 老师模式独立目标分（不能沿用学生模式的 6500）。
+ * 2026-12-08 最终行为复测（8 种子，3000 分）：完美老师替身 5 胜 / 学生 3 胜、平均 118s；
+ * 带反应延迟 / 瞄准噪声 / 偶尔误抓的人类化替身老师 3 胜 / 学生 5 胜、平均 208s。
+ */
+export const TEACHER_MODE = { targetScore: 3000 } as const;
+
 export const STAMINA = {
   max: 100,
   sprintPerSec: 12,
@@ -52,12 +59,13 @@ export const ERASER = {
 
 /**
  * 教室监控探头（方案 §3.5「贴后墙 / 走廊」）。
- * 实际摆在教室两个对角高位：监控挂得高，是老师看**桌底盲区**的核心手段，
- * 所以两台分别从后排往前看、从讲台侧往后看，覆盖面互补。
+ * 两台都放在后墙两角、沿教室两侧朝前看。早期版本前后对角交叉覆盖，36 席中 33 席端坐可见、
+ * 4 个捣蛋座位全被罩住，老师模式因此近乎自动获胜。平行后视布局实测为 24 席端坐可见、
+ * 11 席匍匐可见，并留下捣蛋座位 25 等真实盲区；被罩座位仍可用烟雾弹创造作案窗口。
  */
 export const CCTV_CAMERAS: readonly { id: string; position: { x: number; y: number; z: number }; lookAt: { x: number; y: number; z: number } }[] = [
-  { id: 'cam_back', position: { x: 0.6, y: 2.6, z: 11.3 }, lookAt: { x: 5.2, y: 0.6, z: 5.0 } },
-  { id: 'cam_front', position: { x: 9.9, y: 2.6, z: 0.6 }, lookAt: { x: 5.0, y: 0.6, z: 6.5 } },
+  { id: 'cam_back_left', position: { x: 0.6, y: 2.6, z: 11.3 }, lookAt: { x: 0.6, y: 0.6, z: 4.0 } },
+  { id: 'cam_back_right', position: { x: 9.65, y: 2.6, z: 11.3 }, lookAt: { x: 9.65, y: 0.6, z: 4.0 } },
 ];
 
 export const PACING = {
@@ -148,10 +156,13 @@ export const BOARD_DUTY = {
 
 /** 教室监控探头（方案 §3.3.4）。 */
 export const CCTV = {
+  /** 水平视锥；Visibility.inCone 与实体探头共用此语义 */
   fovDeg: 70,
   range: 12,
   width: 256,
   height: 144,
+  /** Three.js PerspectiveCamera 使用垂直 FOV；换算后水平视角仍为 70°。 */
+  verticalFovDeg: (2 * Math.atan(Math.tan((70 * Math.PI) / 360) / (256 / 144)) * 180) / Math.PI,
   fps: 8,
 } as const;
 
@@ -187,4 +198,9 @@ export const PRANKSTER_AI = {
   restAfterTaskSec: 5,
   mistakeMinSec: 1.0,
   mistakeMaxSec: 2.5,
+  /**
+   * 为作案遮挡监控而丢烟雾弹的最短间隔。
+   * 烟雾 6s + 偷吃 4s + 作案后装乖 5s = 15s；冷却低于 15s 会让 AI 在上一次收益结束前续烟。
+   */
+  cameraSmokeCooldownSec: 16,
 } as const;

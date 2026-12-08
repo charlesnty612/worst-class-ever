@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { GameEngine, IDLE_INPUT } from '../src/core/GameEngine';
 import { TEAM_CONFIG } from '../src/core/headless';
 import { CctvSystem } from '../src/core/CctvSystem';
+import { isEscapeWindowOpen } from '../src/core/DetentionSystem';
 import { solveBallistic } from '../src/ai/TeacherAI';
-import { BOARD_DUTY, CHALK, DETENTION, ERASER, MISJUDGE, STAMINA } from '../src/data/teachers';
+import { BOARD_DUTY, CHALK, DETENTION, ERASER, MISJUDGE, STAMINA, TEACHER_MODE } from '../src/data/teachers';
 import { PODIUM } from '../src/data/maps';
 import type { StudentEntity, Vec3 } from '../src/types/game';
 
@@ -57,6 +58,21 @@ describe('老师模式：角色分流', () => {
     const engine = teacherEngine();
     expect(engine.cameraEye().y).toBeCloseTo(engine.teacher.position.y + 1.65, 5);
   });
+
+  it('老师模式使用独立目标分，学生模式仍是 6500', () => {
+    expect(teacherEngine().match.targetPrankScore).toBe(TEACHER_MODE.targetScore);
+    expect(new GameEngine({ ...TEAM_CONFIG, playerRole: 'prankster' }).match.targetPrankScore).toBe(6500);
+    expect(new GameEngine({ playerRole: 'teacher', targetScore: 1234 }).match.targetPrankScore).toBe(1234);
+  });
+
+  it('老师模式禁止灵魂切人与自动接管，activeControlledStudentId 恒为 null', () => {
+    const engine = teacherEngine();
+    expect(engine.switchToNext()).toBe(false);
+    engine.expelStudent(engine.pranksters[0]);
+    expect(engine.match.activeControlledStudentId).toBeNull();
+    expect(engine.pranksters.every((s) => !s.isPlayer)).toBe(true);
+    expect(engine.drainEvents().some((e) => e.type === 'switch_student')).toBe(false);
+  });
 });
 
 describe('老师模式：移动与体力', () => {
@@ -107,6 +123,37 @@ describe('老师模式：板书硬约束（方案 §3.1）', () => {
     engine.teacher.position = { x: 5.0, y: 0, z: 11.0 };
     engine.step({ ...IDLE_INPUT, writeBoard: true });
     expect(engine.teacher.isWritingBoard).toBe(false);
+  });
+
+  it('面向全班按 R 不算板书，必须转身面向黑板', () => {
+    const engine = teacherEngine();
+    engine.step({ ...IDLE_INPUT, yaw: Math.PI, writeBoard: true });
+    expect(engine.teacher.isWritingBoard).toBe(false);
+    engine.step({ ...IDLE_INPUT, yaw: 0, writeBoard: true });
+    expect(engine.teacher.isWritingBoard).toBe(true);
+  });
+
+  it('玩家老师连续板书满 1 秒才开放开溜窗口，停笔立即关闭', () => {
+    const engine = teacherEngine();
+    engine.step({ ...IDLE_INPUT, writeBoard: true });
+    expect(isEscapeWindowOpen(engine.teacher)).toBe(false);
+    for (let i = 0; i < 58; i++) engine.step({ ...IDLE_INPUT, writeBoard: true });
+    expect(isEscapeWindowOpen(engine.teacher)).toBe(false);
+    engine.step({ ...IDLE_INPUT, writeBoard: true });
+    expect(engine.teacher.boardWriteTime).toBeGreaterThanOrEqual(1);
+    expect(isEscapeWindowOpen(engine.teacher)).toBe(true);
+    engine.step(IDLE_INPUT);
+    expect(isEscapeWindowOpen(engine.teacher)).toBe(false);
+  });
+
+  it('误抓僵直会立即清除板书窗口', () => {
+    const engine = teacherEngine();
+    engine.step({ ...IDLE_INPUT, writeBoard: true });
+    expect(engine.teacher.isWritingBoard).toBe(true);
+    engine.teacher.misjudgeStunTimer = MISJUDGE.stunSec;
+    engine.step({ ...IDLE_INPUT, writeBoard: true });
+    expect(engine.teacher.isWritingBoard).toBe(false);
+    expect(engine.boardWriteProgress).toBe(0);
   });
 
   it('超过 35s 没写板书 ⇒ 扣 25 体力并报警（只罚一次）', () => {
@@ -271,7 +318,8 @@ describe('监控探头（方案 §3.3.4）', () => {
 
   it('看得见端坐作案（手抬起）的学生 ⇒ 怀疑度上涨', () => {
     const engine = teacherEngine();
-    const s = engine.pranksters[3];
+    const s = engine.pranksters[0];
+    expect(s.seatIndex).toBe(13);
     s.handRaised = true;
     expect(s.suspicionLevel).toBe(0);
     for (let i = 0; i < 20; i++) engine.cctvSystem.tick(0.2);

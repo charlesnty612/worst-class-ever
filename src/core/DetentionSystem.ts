@@ -13,11 +13,19 @@ import type { StudentEntity, TeacherEntity } from '../types/game';
  * 例外：回马枪期间（feintTurnTimer > 0）老师正回头盯着全班，窗口关闭。
  */
 export function isEscapeWindowOpen(t: TeacherEntity): boolean {
-  return (
-    t.aiState === 'write_board' &&
-    t.stateTime >= DETENTION.escapeRequiresBoardSec &&
-    t.feintTurnTimer <= 0
-  );
+  if (t.feintTurnTimer > 0) return false;
+  // 玩家老师没有 TeacherAI，aiState 恒为 'scan'——只能读真实板书与连续板书时长。
+  // 与 AI 老师同样先写满 1s 才开窗；开溜还需 4s，因此老师写 4s 就停不会必然放走学生。
+  if (t.isPlayer) return t.isWritingBoard && t.boardWriteTime >= DETENTION.escapeRequiresBoardSec;
+  return t.aiState === 'write_board' && t.stateTime >= DETENTION.escapeRequiresBoardSec;
+}
+
+/**
+ * 老师此刻是否处在「学生眼里已经背身写板书」的时段。
+ * AI 老师把「走回讲台」也算进去（承诺期）；玩家老师只能读「真的在写」这个肉眼可见的事实。
+ */
+export function isBoardWriting(t: TeacherEntity): boolean {
+  return t.isPlayer ? t.isWritingBoard : t.aiState === 'write_board' && t.isWritingBoard;
 }
 
 /** 学生本 tick 的意图（玩家来自输入，AI 队友来自 PranksterAI）。 */

@@ -1,7 +1,7 @@
 import { CCTV, CCTV_CAMERAS, SUSPICION } from '../data/teachers';
 import { suspicionRate } from './Visibility';
 import type { World } from './World';
-import type { CctvCamera } from '../types/game';
+import type { CctvCamera, StudentEntity } from '../types/game';
 
 /**
  * 教室监控探头（方案 §3.3.4 / §3.5）。
@@ -14,6 +14,11 @@ import type { CctvCamera } from '../types/game';
  */
 export class CctvSystem {
   readonly cameras: CctvCamera[];
+  /**
+   * 探头是否启用。**学生模式下恒为 false**——探头只属于老师阵营，
+   * 启用它等于给 AI 老师多一条感知通道，会冲掉 Slice 1/2 已标定的数值。
+   */
+  enabled = false;
   /** 每个学生被探头累计看到的秒数（统计 / HUD 用） */
   readonly flaggedSeconds = new Map<string, number>();
   private acc = 0;
@@ -34,8 +39,41 @@ export class CctvSystem {
     return Math.atan2(-(cam.lookAt.x - cam.position.x), -(cam.lookAt.z - cam.position.z));
   }
 
+  /**
+   * 假如该学生**此刻正在作案**，任一探头能否抓到（端坐 = 手抬到嘴边，匍匐 = 低头）。
+   *
+   * 与 tick 用的是同一个 `suspicionRate`，不另立一套判定。
+   * AI 捣蛋鬼用它决定「要不要先扔烟雾弹把自己罩住」——探头是教室里挂着的实体，
+   * 学生看得见，不属于读内部状态。
+   */
+  wouldFlag(s: StudentEntity): boolean {
+    if (!this.enabled) return false;
+    const hypo: StudentEntity = {
+      ...s,
+      handRaised: s.posture === 'seated',
+      headLowered: s.posture === 'crawling',
+      isPeeking: false,
+      isPretendingNote: false,
+    };
+    for (const cam of this.cameras) {
+      if (!cam.active) continue;
+      const rate = suspicionRate(
+        hypo,
+        cam.position,
+        CctvSystem.yawOf(cam),
+        cam.fovDeg,
+        cam.range,
+        this.world.colliders,
+        this.world.smokes,
+      );
+      if (rate > 0) return true;
+    }
+    return false;
+  }
+
   /** 按 CCTV.fps 抽样推进；未到采样时刻直接返回。 */
   tick(dt: number): void {
+    if (!this.enabled) return;
     this.acc += dt;
     const period = 1 / CCTV.fps;
     if (this.acc < period) return;

@@ -53,6 +53,9 @@ export class InputController {
   private expectingProgrammaticExit = false;
   private skipNextMove = false;
   private fallback = false;
+  private fallbackPrimaryDown = false;
+  private fallbackDragged = false;
+  private fallbackDragDistance = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -165,6 +168,9 @@ export class InputController {
     this.pendingChalk = false;
     this.pendingEraser = false;
     this.pendingArrest = false;
+    this.fallbackPrimaryDown = false;
+    this.fallbackDragged = false;
+    this.fallbackDragDistance = 0;
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -201,7 +207,16 @@ export class InputController {
 
   private readonly onMouseDown = (e: MouseEvent): void => {
     if (!this.active) return;
-    if (e.button === 0) this.pendingChalk = true;
+    if (e.button === 0) {
+      if (this.fallback) {
+        // 降级模式：按下先用于拖动视角；只有未拖动的一次点击才在松开时投掷。
+        this.fallbackPrimaryDown = true;
+        this.fallbackDragged = false;
+        this.fallbackDragDistance = 0;
+      } else {
+        this.pendingChalk = true;
+      }
+    }
     if (e.button === 2) {
       this.rightMouse = true;
       this.pendingEraser = true;
@@ -209,6 +224,10 @@ export class InputController {
   };
 
   private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0 && this.fallbackPrimaryDown) {
+      if (this.fallback && !this.fallbackDragged) this.pendingChalk = true;
+      this.fallbackPrimaryDown = false;
+    }
     if (e.button === 2) this.rightMouse = false;
   };
 
@@ -225,6 +244,8 @@ export class InputController {
       }
     } else if (this.fallback) {
       if ((e.buttons & 1) === 0) return; // 降级模式：按住左键拖动才转视角
+      this.fallbackDragDistance += Math.abs(e.movementX) + Math.abs(e.movementY);
+      if (this.fallbackDragDistance > 2) this.fallbackDragged = true;
     } else {
       return;
     }

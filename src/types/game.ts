@@ -151,6 +151,8 @@ export interface TeacherEntity {
   stamina: number;
   maxStamina: number;
   isWritingBoard: boolean;
+  /** 玩家老师本次连续板书的秒数；开溜窗口要求 ≥1s */
+  boardWriteTime: number;
   boardDutyTimer: number;
   lectureProgress: number;
   misjudgeStunTimer: number;
@@ -214,7 +216,7 @@ export type EngineEvent =
   | { type: 'expelled'; studentId: string; time: number }
   | { type: 'switch_student'; studentId: string; time: number }
   | { type: 'switch_denied'; time: number }
-  | { type: 'item_used'; item: ItemId; studentId: string; time: number }
+  | { type: 'item_used'; item: ItemId; studentId: string; time: number; atFeet?: boolean }
   | { type: 'item_empty'; item: ItemId; studentId: string; time: number }
   | { type: 'smoke'; position: Vec3; radius: number; time: number }
   | { type: 'teacher_blind'; time: number }

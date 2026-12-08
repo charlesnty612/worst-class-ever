@@ -17,7 +17,14 @@ export interface ItemHud {
   left: number;
 }
 
+export interface FlaggedSeatHud {
+  /** 展示用座位号（1 起）。老师只能看到座位号，不能看到捣蛋学生姓名。 */
+  seatNo: number;
+  suspicion: number;
+}
+
 export interface HudState {
+  role: 'teacher' | 'prankster';
   timeRemaining: number;
   score: number;
   targetScore: number;
@@ -35,12 +42,23 @@ export interface HudState {
   activeName: string;
   items: ItemHud[];
   teammates: TeammateHud[];
+  /** 距板书硬约束超时的剩余秒数 */
+  boardDutyRemaining: number;
+  boardWriteProgress: number;
+  boardOverdue: boolean;
+  lectureProgress: number;
+  chalkCooldown: number;
+  eraserCooldown: number;
+  misjudgeStun: number;
+  blindTimer: number;
+  flagged: FlaggedSeatHud[];
   fps: number;
   x: number;
   z: number;
 }
 
 export const INITIAL_HUD: HudState = {
+  role: 'prankster',
   timeRemaining: 240,
   score: 0,
   targetScore: 6500,
@@ -58,6 +76,15 @@ export const INITIAL_HUD: HudState = {
   activeName: '你',
   items: [],
   teammates: [],
+  boardDutyRemaining: 35,
+  boardWriteProgress: 0,
+  boardOverdue: false,
+  lectureProgress: 0,
+  chalkCooldown: 0,
+  eraserCooldown: 0,
+  misjudgeStun: 0,
+  blindTimer: 0,
+  flagged: [],
   fps: 0,
   x: 0,
   z: 0,

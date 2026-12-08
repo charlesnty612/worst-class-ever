@@ -28,8 +28,11 @@ export class ItemSystem {
     };
   }
 
-  /** 使用第 slot 个槽位（0 起）。成功返回 true。 */
-  use(s: StudentEntity, slot: number): boolean {
+  /**
+   * 使用第 slot 个槽位（0 起）。成功返回 true。
+   * @param opts.atFeet true = 不往前扔，直接丢在脚下（AI 用烟雾弹把自己罩住）
+   */
+  use(s: StudentEntity, slot: number, opts?: { atFeet?: boolean }): boolean {
     const id = ITEM_SLOTS[slot];
     if (!id) return false;
     const left = s.inventory[id] ?? 0;
@@ -44,8 +47,9 @@ export class ItemSystem {
       y: s.position.y + (s.posture === 'crawling' ? 0.4 : HAND_HEIGHT),
       z: s.position.z,
     };
-    this.world.projectiles.spawn(id, s.id, origin, ItemSystem.throwVelocity(s.rotationY, def.speed));
-    this.world.pushEvent({ type: 'item_used', item: id, studentId: s.id, time: this.world.time });
+    const velocity = opts?.atFeet ? { x: 0, y: 0, z: 0 } : ItemSystem.throwVelocity(s.rotationY, def.speed);
+    this.world.projectiles.spawn(id, s.id, origin, velocity);
+    this.world.pushEvent({ type: 'item_used', item: id, studentId: s.id, time: this.world.time, atFeet: opts?.atFeet === true });
     return true;
   }
 

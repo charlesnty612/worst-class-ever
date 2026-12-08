@@ -1,8 +1,9 @@
 import { HEIGHTS } from '../data/maps';
+import { ITEM_SLOTS } from '../data/items';
 import { PRANKSTER_AI, type TeacherDifficulty } from '../data/teachers';
 import { isPointVisible } from '../core/Physics3D';
 import { buildVisibilityTarget } from '../core/Visibility';
-import type { StudentIntent } from '../core/DetentionSystem';
+import { isBoardWriting, isEscapeWindowOpen, type StudentIntent } from '../core/DetentionSystem';
 import type { ItemSystem } from '../core/ItemSystem';
 import type { World } from '../core/World';
 import type { StudentEntity, Vec3 } from '../types/game';
@@ -28,9 +29,14 @@ export class PranksterAI {
   private pathIdx = 0;
   private pathGoal = '';
   private stuckTimer = 0;
+  private stuckContext = '';
   private lastPos: Vec3;
   private decoyCooldown = 0;
   private itemCooldown = 0;
+  /** 烟雾弹「丢脚下」的冷却 */
+  private blindCooldown = 0;
+  /** 烟雾弹已扔出、还没落地的那一小段时间（落地前探头仍看得见） */
+  private smokePending = 0;
   private pranking = false;
   private reacting = false;
   private prankHold = 0;
@@ -88,7 +94,16 @@ export class PranksterAI {
 
   /** 老师此刻能否看见我的**作案部位**（手 / 头）。与 TeacherAI.perceive 同一套几何。 */
   private isSeenDoing(): boolean {
-    const target = buildVisibilityTarget(this.me);
+    if (this.world.match.playerRole === 'teacher' && this.world.teacher.blindTimer > 0) return false;
+    const hypo =
+      this.world.match.playerRole === 'teacher'
+        ? {
+            ...this.me,
+            handRaised: this.me.posture === 'seated',
+            headLowered: this.me.posture === 'crawling',
+          }
+        : this.me;
+    const target = buildVisibilityTarget(hypo);
     const eye = this.eye();
     const part = target.samples.find((x) => x.part === 'hand') ?? target.samples[0];
     if (!part) return false;
@@ -106,9 +121,25 @@ export class PranksterAI {
     const me = this.me;
     const key = goal.x.toFixed(2) + ',' + goal.z.toFixed(2);
     const layer = me.posture === 'crawling' ? 'crawling' : 'standing';
-    if (key !== this.pathGoal || this.pathIdx >= this.path.length) {
+    const teacherMode = this.world.match.playerRole === 'teacher';
+    const needsPath =
+      key !== this.pathGoal ||
+      this.path.length === 0 ||
+      (!teacherMode && this.pathIdx >= this.path.length);
+    if (needsPath) {
       const p = this.world.nav.findPath(me.position, goal, layer);
-      this.path = p ?? [{ x: goal.x, y: 0, z: goal.z }];
+      if (teacherMode) {
+        this.path = p ? [...p] : [];
+        // A* 终点是最近网格中心，不是 goal 本身。把可走的精确终点接上，
+        // 消除走完网格路径后每 tick 重算同一条路径的原地抖动隐患。
+        if (p && p.length > 0 && this.world.nav.isPointWalkable(goal.x, goal.z, layer)) {
+          const last = p[p.length - 1];
+          if (this.world.nav.lineWalkable(last, goal, layer)) this.path.push({ ...goal });
+        }
+      } else {
+        // 学生模式保留 Slice 2 的逐 tick 行为，避免扰动既有标定随机流。
+        this.path = p ?? [{ x: goal.x, y: 0, z: goal.z }];
+      }
       this.pathIdx = this.path.length > 1 ? 1 : 0;
       this.pathGoal = key;
     }
@@ -140,6 +171,11 @@ export class PranksterAI {
     let bestScore = -Infinity;
     for (const seat of this.world.seats) {
       const p = seat.position;
+      if (this.world.match.playerRole === 'teacher') {
+        const hypo: StudentEntity = { ...this.me, position: { ...p }, posture: 'crawling' };
+        // 逃跑也不能躲进持续被探头覆盖的桌底，否则怀疑度永远降不到 30 以下。
+        if (this.world.cctvWouldFlag(hypo)) continue;
+      }
       const d = Math.hypot(p.x - t.position.x, p.z - t.position.z);
       const mine = Math.hypot(p.x - this.me.position.x, p.z - this.me.position.z);
       // 越远越好，但别为了躲而横穿整个教室
@@ -171,6 +207,18 @@ export class PranksterAI {
     return 'seat';
   }
 
+  /** 烟雾弹丢在脚下遮监控；最后一颗始终留给逃生，不能为作案消耗光库存。 */
+  private tryBlindCameras(): boolean {
+    if (this.blindCooldown > 0) return false;
+    const slot = ITEM_SLOTS.indexOf('smoke_grenade');
+    if (slot < 0) return false;
+    if ((this.me.inventory.smoke_grenade ?? 0) <= 1) return false;
+    if (!this.items.use(this.me, slot, { atFeet: true })) return false;
+    this.blindCooldown = PRANKSTER_AI.cameraSmokeCooldownSec;
+    this.smokePending = 0.8;
+    return true;
+  }
+
   /** 朝老师扔逃生道具（烟雾弹优先，其次闪光弹）。有冷却，不会一口气烧光。 */
   private tryEscapeItem(): boolean {
     if (this.itemCooldown > 0) return false;
@@ -193,8 +241,10 @@ export class PranksterAI {
     const me = this.me;
     const t = this.world.teacher;
     const intent: StudentIntent = { interact: false, pretend: false };
+    this.smokePending = Math.max(0, this.smokePending - dt);
     this.decoyCooldown = Math.max(0, this.decoyCooldown - dt);
     this.itemCooldown = Math.max(0, this.itemCooldown - dt);
+    this.blindCooldown = Math.max(0, this.blindCooldown - dt);
 
     // 刚做完一票就装乖一会儿（真人不会一直吃）
     const doing = me.activeTaskId !== null;
@@ -202,18 +252,29 @@ export class PranksterAI {
     this.wasDoing = doing;
     this.restTimer = Math.max(0, this.restTimer - dt);
 
-    // 卡死检测：连续 2s 位移 < 0.05m 且仍在尝试移动（Slice 2 DoD 的回归门在 headless 里统计）
-    this.stuckTimer += dt;
+    // 卡死检测：只有同一目标下连续 2s 尝试移动且净位移 < 0.05m 才算。
+    // 到位、换目标或换姿态都会重新计时，避免把「躲藏到位 → 回座位」的切换误报成卡死。
+    const stuckContext = this.mode + '|' + this.pathGoal + '|' + me.posture;
+    if (stuckContext !== this.stuckContext || this.arrived) {
+      this.stuckContext = stuckContext;
+      this.stuckTimer = 0;
+      this.lastPos = { ...me.position };
+    } else {
+      this.stuckTimer += dt;
+    }
     if (this.stuckTimer >= 2) {
       const moved = Math.hypot(me.position.x - this.lastPos.x, me.position.z - this.lastPos.z);
       // seat 模式也算：回座位途中（含从桌底爬出来）卡住同样是缺陷
-      const trying = !this.arrived;
-      if (moved < 0.05 && trying) {
+      if (moved < 0.05) {
         this.stuckCount++;
         if (this.stuckLog.length < 20) {
+          const next = this.path[this.pathIdx];
           this.stuckLog.push(
             this.mode + ' @' + me.position.x.toFixed(2) + ',' + me.position.z.toFixed(2) +
-              ' posture=' + me.posture + ' goal=' + this.pathGoal + ' pathLen=' + this.path.length,
+              ' posture=' + me.posture + ' goal=' + this.pathGoal +
+              ' pathIdx=' + this.pathIdx + '/' + this.path.length +
+              ' next=' + (next ? next.x.toFixed(2) + ',' + next.z.toFixed(2) : '—') +
+              ' path=' + this.path.map((p) => p.x.toFixed(2) + ',' + p.z.toFixed(2)).join(' > '),
           );
         }
         this.path = [];
@@ -226,7 +287,7 @@ export class PranksterAI {
 
     // 罚站中：趁板书窗口开溜
     if (me.posture === 'detention') {
-      intent.interact = t.aiState === 'write_board' && t.feintTurnTimer <= 0 && t.stateTime >= 1;
+      intent.interact = isEscapeWindowOpen(t);
       intent.pretend = !intent.interact && this.world.hasFreeTeammate(me);
       this.arrived = true;
       return intent;
@@ -341,12 +402,24 @@ export class PranksterAI {
     // 端坐：只有安全窗口攒够 1s 才下手
     this.arrived = true;
     const seen = this.isSeenDoing();
-    const boardWindow = t.aiState === 'write_board' && t.isWritingBoard;
+    const boardWindow = isBoardWriting(t);
     const farEnough = this.teacherDist() > PRANKSTER_AI.nervousDist;
-    const safe = boardWindow || (!seen && farEnough);
-    this.safeSeconds = safe ? this.safeSeconds + dt : 0;
-    // 老师走近 2.5m 内一律装乖
-    if (this.teacherDist() <= PRANKSTER_AI.nervousDist) this.safeSeconds = 0;
+    // 监控探头是教室里的可见实体。先累计「老师视线之外」的准备时间；
+    // 只有已经准备作案、且除此之外窗口安全时，才值得消耗一颗烟雾弹。
+    let camWatched = this.smokePending <= 0 && this.world.cctvWouldFlag(me);
+    const teacherWindow = boardWindow || (!seen && farEnough);
+    this.safeSeconds = teacherWindow ? this.safeSeconds + dt : 0;
+    // 老师走近 2.5m 内一律装乖；先清零再判断，避免贴近的这一 tick 白丢烟雾。
+    if (!farEnough) this.safeSeconds = 0;
+    const prepared =
+      this.restTimer <= 0 &&
+      this.mistakeTimer <= 0 &&
+      this.safeSeconds >= PRANKSTER_AI.safeWindowSec;
+    if (camWatched && prepared && this.tryBlindCameras()) {
+      camWatched = false;
+      // 等烟雾真正落地后再累计作案窗口，避免还在抛射途中就抬手暴露。
+      this.safeSeconds = 0;
+    }
 
     // 失手：真人也会有判断失误。触发后不管安不安全都继续作案一小段
     if (this.mistakeTimer <= 0 && this.rng() < PRANKSTER_AI.mistakePerSec * dt) {
@@ -357,7 +430,7 @@ export class PranksterAI {
     this.mistakeTimer = Math.max(0, this.mistakeTimer - dt);
 
     const want =
-      (this.restTimer <= 0 && this.safeSeconds >= PRANKSTER_AI.safeWindowSec) ||
+      (this.restTimer <= 0 && !camWatched && this.safeSeconds >= PRANKSTER_AI.safeWindowSec) ||
       this.mistakeTimer > 0;
 
     if (want) {

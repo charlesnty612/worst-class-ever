@@ -15,6 +15,7 @@ import {
   ERASER,
   MISJUDGE,
   STAMINA,
+  TEACHER_MODE,
   TEACHERS,
   TEACHER_MOVE,
 } from '../data/teachers';
@@ -237,9 +238,16 @@ export class GameEngine implements World {
   private pendingSit = false;
   private pendingSwitch = false;
   private pendingItem = -1;
+  private pendingChalk = false;
+  private pendingEraser = false;
+  private pendingArrest = false;
 
   constructor(config: Partial<MatchConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
+    // 目标分按阵营分别标定；显式传 targetScore 的标定扫描仍然优先。
+    if (config.playerRole === 'teacher' && config.targetScore === undefined) {
+      this.config.targetScore = TEACHER_MODE.targetScore;
+    }
     this.colliders = buildColliders();
     this.nav = new DualLayerGridNav(this.colliders);
     this.seats = buildSeats();
@@ -289,6 +297,7 @@ export class GameEngine implements World {
       stamina: STAMINA.max,
       maxStamina: STAMINA.max,
       isWritingBoard: false,
+      boardWriteTime: 0,
       boardDutyTimer: 0,
       lectureProgress: 0,
       misjudgeStunTimer: 0,
@@ -333,6 +342,7 @@ export class GameEngine implements World {
     this.ai = wantTeacherAI ? new TeacherAI(this, TEACHERS[this.config.difficulty]) : null;
     this.npcAI = new NpcAI(this, mulberry32(this.config.seed ^ 0x51ed270b));
     this.cctv = new CctvSystem(this);
+    this.cctv.enabled = this.config.playerRole === 'teacher';
     if (wantPranksterAI) {
       this.pranksters.forEach((s, i) => {
         // 独立随机流：队友 AI 绝不消耗老师的 RNG
@@ -412,6 +422,7 @@ export class GameEngine implements World {
 
   // ---- 灵魂切人 ----
   private setActive(s: StudentEntity): void {
+    if (this.match.playerRole === 'teacher') return;
     const prev = this.active;
     if (prev.id === s.id) return;
     prev.isPlayer = false;
@@ -423,6 +434,7 @@ export class GameEngine implements World {
 
   /** 玩家退场后自动接管还活着的人（优先自由状态的）。 */
   private autoSwitch(from: StudentEntity): void {
+    if (this.match.playerRole === 'teacher') return;
     const alive = this.pranksters.filter((o) => o.id !== from.id && o.posture !== 'expelled');
     if (alive.length === 0) return;
     const free = alive.find((o) => isFreePosture(o.posture));
@@ -431,6 +443,7 @@ export class GameEngine implements World {
 
   /** Tab：循环切到下一名自由队友。无可切目标时给出提示并返回 false。 */
   switchToNext(): boolean {
+    if (this.match.playerRole === 'teacher') return false;
     const n = this.pranksters.length;
     const start = this.pranksters.findIndex((s) => s.id === this.active.id);
     for (let k = 1; k < n; k++) {
@@ -451,7 +464,7 @@ export class GameEngine implements World {
     let ticks = 0;
     let first = true;
     while (this.accumulator >= GameEngine.FIXED_DT) {
-      // 边沿输入（C / F / Tab / 道具）只在本帧第一个 tick 生效，否则一次按键会被重复触发
+      // 所有边沿输入只在本帧第一个 tick 生效；后续 tick 只保留按住类输入。
       const stepInput: InputSnapshot = first
         ? {
             ...input,
@@ -459,13 +472,28 @@ export class GameEngine implements World {
             toggleSit: input.toggleSit || this.pendingSit,
             switchNext: input.switchNext || this.pendingSwitch,
             useItem: input.useItem >= 0 ? input.useItem : this.pendingItem,
+            throwChalk: input.throwChalk || this.pendingChalk,
+            throwEraser: input.throwEraser || this.pendingEraser,
+            arrest: input.arrest || this.pendingArrest,
           }
-        : { ...input, toggleCrawl: false, toggleSit: false, switchNext: false, useItem: -1 };
+        : {
+            ...input,
+            toggleCrawl: false,
+            toggleSit: false,
+            switchNext: false,
+            useItem: -1,
+            throwChalk: false,
+            throwEraser: false,
+            arrest: false,
+          };
       if (first) {
         this.pendingCrawl = false;
         this.pendingSit = false;
         this.pendingSwitch = false;
         this.pendingItem = -1;
+        this.pendingChalk = false;
+        this.pendingEraser = false;
+        this.pendingArrest = false;
       }
       this.step(stepInput);
       first = false;
@@ -478,6 +506,9 @@ export class GameEngine implements World {
       if (input.toggleSit) this.pendingSit = true;
       if (input.switchNext) this.pendingSwitch = true;
       if (input.useItem >= 0) this.pendingItem = input.useItem;
+      if (input.throwChalk) this.pendingChalk = true;
+      if (input.throwEraser) this.pendingEraser = true;
+      if (input.arrest) this.pendingArrest = true;
     }
     return ticks;
   }
@@ -535,7 +566,7 @@ export class GameEngine implements World {
       const ev = this.events[i];
       if (ev.type !== 'rescue') continue;
       const rescued = this.findStudent(ev.studentId);
-      if (rescued && rescued.id !== this.active.id) this.setActive(rescued);
+      if (rescued && this.match.playerRole === 'prankster' && rescued.id !== this.active.id) this.setActive(rescued);
     }
 
     // 7) 声波
@@ -757,8 +788,11 @@ export class GameEngine implements World {
     t.blindTimer = Math.max(0, t.blindTimer - dt);
     t.stateTime += dt;
 
-    // 误抓僵直：动不了
+    // 误抓僵直：动不了，也不能延续僵直前的「幽灵板书」安全窗口。
     if (t.misjudgeStunTimer > 0) {
+      t.isWritingBoard = false;
+      t.boardWriteTime = 0;
+      this.boardWriteAccum = 0;
       t.misjudgeStunTimer = Math.max(0, t.misjudgeStunTimer - dt);
       return;
     }
@@ -797,10 +831,13 @@ export class GameEngine implements World {
       t.position.x <= PODIUM.maxX &&
       t.position.z >= PODIUM.minZ &&
       t.position.z <= PODIUM.maxZ;
-    const writing = input.writeBoard && onPodium;
+    // 必须真的转身面向黑板（-z，允许 ±60°）；面向全班按 R 不算板书，也不开放开溜窗口。
+    const facingBoard = Math.cos(input.yaw) >= 0.5;
+    const writing = input.writeBoard && onPodium && facingBoard;
     t.isWritingBoard = writing;
     if (writing) {
       t.stamina = Math.min(t.maxStamina, t.stamina + STAMINA.boardRegenPerSec * dt);
+      t.boardWriteTime += dt;
       // lectureProgress 满 100 后无额外效果（方案 C15 指出原方案未定义，本轮定为纯表现）
       t.lectureProgress = Math.min(100, t.lectureProgress + (100 / 7 / BOARD_DUTY.writeSec) * dt);
       this.boardWriteAccum += dt;
@@ -811,6 +848,7 @@ export class GameEngine implements World {
         this.pushEvent({ type: 'board_duty_done', time: this.time });
       }
     } else {
+      t.boardWriteTime = 0;
       this.boardWriteAccum = 0;
       t.boardDutyTimer += dt;
       if (t.boardDutyTimer > BOARD_DUTY.maxSec && !this.boardOverdue) {
@@ -942,9 +980,22 @@ export class GameEngine implements World {
     return { x: s.position.x, y: s.position.y + this.eyeHeight(), z: s.position.z };
   }
 
+  /** 玩家老师当前这段板书的完成比例（UI 用）。 */
+  get boardWriteProgress(): number {
+    return Math.min(1, this.boardWriteAccum / BOARD_DUTY.writeSec);
+  }
+
+  get isBoardDutyOverdue(): boolean {
+    return this.boardOverdue;
+  }
+
   /** 监控探头（老师模式 HUD 与测试用）。 */
   get cctvSystem(): CctvSystem {
     return this.cctv;
+  }
+
+  cctvWouldFlag(s: StudentEntity): boolean {
+    return this.cctv.wouldFlag(s);
   }
 
   /** AI 队友的姿态切换请求 → 实际姿态变化。 */

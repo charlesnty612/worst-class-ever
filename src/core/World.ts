@@ -45,4 +45,6 @@ export interface World {
   hasFreeTeammate(exclude: StudentEntity): boolean;
   /** 该学生被分配的罚站位（押送终点） */
   detentionZoneOf(s: StudentEntity): { x: number; z: number };
+  /** 监控探头此刻能否抓到该学生作案（学生模式下恒为 false：探头不启用） */
+  cctvWouldFlag(s: StudentEntity): boolean;
 }
