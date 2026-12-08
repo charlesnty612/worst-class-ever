@@ -1,3 +1,4 @@
+import { SEAT_FACING_YAW } from '../data/maps';
 import type { InputSnapshot } from '../core/GameEngine';
 
 const SENSITIVITY = 0.0022;
@@ -21,7 +22,8 @@ const HANDLED_KEYS = new Set([
  * 由 ESC 触发退出时，把 userInitiated 置 true，由 UI 层禁用恢复按钮 1.3s。
  */
 export class InputController {
-  yaw = Math.PI;
+  /** 开局面向黑板（-z），与引擎的学生朝向保持一致。 */
+  yaw = SEAT_FACING_YAW;
   pitch = 0;
   onLockChange: ((locked: boolean, userInitiated: boolean) => void) | null = null;
   /** 降级模式：PointerLock 不可用时，按住左键拖动转视角 */

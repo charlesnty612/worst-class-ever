@@ -1,4 +1,4 @@
-import { BODY, buildColliders, buildSeats, floorHeightAt } from '../data/maps';
+import { BODY, SEAT_FACING_YAW, buildColliders, buildSeats, floorHeightAt } from '../data/maps';
 import { DETENTION, STAMINA, TEACHERS } from '../data/teachers';
 import { SLICE1_TASK_ID } from '../data/tasks';
 import { TeacherAI } from '../ai/TeacherAI';
@@ -74,7 +74,8 @@ export interface InputSnapshot {
 export const IDLE_INPUT: InputSnapshot = {
   forward: 0,
   strafe: 0,
-  yaw: Math.PI,
+  /** 面向黑板（-z）。学生端坐时正对讲台与老师。 */
+  yaw: SEAT_FACING_YAW,
   pitch: 0,
   peek: false,
   note: false,
@@ -128,7 +129,7 @@ export class GameEngine implements World {
       seatIndex: seat.index,
       position: { ...seat.position },
       velocity: { x: 0, y: 0, z: 0 },
-      rotationY: Math.PI,
+      rotationY: SEAT_FACING_YAW,
       posture: 'seated',
       handRaised: false,
       isPretendingNote: false,

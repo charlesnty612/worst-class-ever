@@ -58,6 +58,17 @@ export const DOORS = [
 export const DOOR_HEIGHT = 2.1;
 
 export const SEAT_COUNT = DESK_COLS * DESK_ROWS; // 36 = 24 NPC + 4 捣蛋 + 8 空位
+
+/**
+ * 端坐时面向黑板的 yaw（**学生朝向的唯一事实源**）。
+ *
+ * 引擎朝向约定：forward = (-sin yaw, -cos yaw)。
+ * 黑板在 z = 0，因此「面向黑板」= 朝 -z = yaw 0。
+ * yaw = π 是朝 +z（教室后墙），那是**老师**面向全班的方向，两者不可混用。
+ *
+ * 2026-12-08 修正：此前学生初始朝向写成 π，浏览器实测开局视角背对黑板和讲台。
+ */
+export const SEAT_FACING_YAW = 0;
 export const EMPTY_SEATS: readonly number[] = [0, 5, 8, 11, 20, 23, 30, 35];
 export const PRANKSTER_SEATS: readonly number[] = [13, 16, 22, 25];
 
@@ -122,7 +133,7 @@ export function buildSeats(): SeatDef[] {
       position: { x: desk.minX + DESK.width / 2, y: 0, z: desk.minZ + DESK.depth - 0.175 },
       /** 起身/落座时站的位置：课桌后方过道中线 */
       standPoint: { x: desk.minX + DESK.width / 2, y: 0, z: desk.maxZ + DESK_GAP / 2 },
-      facingY: Math.PI, // 面向 -z（黑板）
+      facingY: SEAT_FACING_YAW, // 面向 -z（黑板）
       role: seatRole(index),
     };
   });
