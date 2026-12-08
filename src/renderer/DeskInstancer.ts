@@ -78,6 +78,10 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): () =>
     bookMat,
     withBooks.length * BOOK_COUNT,
   );
+  // 椅子：纯视觉件（maps.ts 明确「椅子为纯视觉件，不做碰撞」），学生臀部坐在座面上。
+  const chairSeats = instanced(new RoundedBoxGeometry(0.4, 0.04, 0.38, 2, 0.012), panelWood, desks.length);
+  const chairBacks = instanced(new RoundedBoxGeometry(0.4, 0.3, 0.035, 2, 0.012), panelWood, desks.length);
+  const chairLegs = instanced(new THREE.BoxGeometry(0.035, 0.4, 0.035), metal, desks.length * 4);
 
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -88,6 +92,7 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): () =>
   let legIdx = 0;
   let railIdx = 0;
   let bookIdx = 0;
+  let chairIdx = 0;
 
   desks.forEach((d, i) => {
     const cx = (d.minX + d.maxX) / 2;
@@ -137,11 +142,40 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): () =>
         bookIdx++;
       }
     }
+
+    // 座位 z 与 maps.ts buildSeats 一致（课桌后缘内侧 0.175m）；靠背在学生背后（+z）。
+    const seatZ = d.minZ + DESK.depth - 0.175;
+    pos.set(cx, 0.42, seatZ + 0.02);
+    m.compose(pos, q.identity(), one);
+    chairSeats.setMatrixAt(i, m);
+    pos.set(cx, 0.7, seatZ + 0.2);
+    m.compose(pos, q.identity(), one);
+    chairBacks.setMatrixAt(i, m);
+    const chairCorners: Array<[number, number]> = [
+      [cx - 0.17, seatZ - 0.14],
+      [cx + 0.17, seatZ - 0.14],
+      [cx - 0.17, seatZ + 0.19],
+      [cx + 0.17, seatZ + 0.19],
+    ];
+    for (const [lx, lz] of chairCorners) {
+      pos.set(lx, 0.2, lz);
+      m.compose(pos, q.identity(), one);
+      chairLegs.setMatrixAt(chairIdx++, m);
+    }
   });
 
-  const all = [tops, legs, panels, rails, drawers, books];
+  const all = [tops, legs, panels, rails, drawers, books, chairSeats, chairBacks, chairLegs];
   for (const mesh of all) {
-    mesh.count = mesh === books ? bookIdx : mesh === legs ? legIdx : mesh === rails ? railIdx : desks.length;
+    mesh.count =
+      mesh === books
+        ? bookIdx
+        : mesh === legs
+          ? legIdx
+          : mesh === rails
+            ? railIdx
+            : mesh === chairLegs
+              ? chairIdx
+              : desks.length;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }

@@ -2,30 +2,23 @@ import * as THREE from 'three';
 import { CCTV } from '../data/teachers';
 import { buildClassroom } from './ClassroomBuilder';
 import { buildDesks } from './DeskInstancer';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type {
   ColliderBox,
   DeskDef,
-  NpcPose,
   ProjectileEntity,
   ProjectileType,
   SmokeZone,
-  StudentPosture,
   Vec3,
 } from '../types/game';
+import {
+  createStudentParts,
+  updateStudentParts,
+  type StudentParts,
+  type StudentView,
+} from './characters';
 
-/** 渲染层每帧需要的最小快照（渲染层不直接依赖 GameEngine）。 */
-export interface StudentView {
-  id: string;
-  position: Vec3;
-  rotationY: number;
-  posture: StudentPosture;
-  handRaised: boolean;
-  headLowered: boolean;
-  role: 'prankster' | 'npc';
-  npcPose: NpcPose;
-  /** 玩家当前控制的角色：第一人称，不画身体 */
-  isActive: boolean;
-}
+export type { StudentView };
 
 export interface SceneView {
   eye: Vec3;
@@ -65,34 +58,6 @@ const PROJECTILE_STYLE: Record<ProjectileType, { color: number; scale: number }>
   sleep_dart: { color: 0x7ee081, scale: 0.05 },
 };
 
-/** 身体尺寸按姿态给（米）。crawling 是趴着：身体沿前进方向拉长。 */
-function bodySpec(p: StudentPosture): { w: number; h: number; d: number; headY: number; headFwd: number } {
-  switch (p) {
-    case 'seated':
-      return { w: 0.42, h: 0.95, d: 0.3, headY: 1.12, headFwd: 0 };
-    case 'crawling':
-      return { w: 0.44, h: 0.34, d: 0.95, headY: 0.38, headFwd: 0.5 };
-    case 'expelled':
-      return { w: 0, h: 0, d: 0, headY: 0, headFwd: 0 };
-    default:
-      return { w: 0.42, h: 1.38, d: 0.26, headY: 1.5, headFwd: 0 };
-  }
-}
-
-/** NPC 表现层姿态只改头部高低（方案 §4.3：纯表现，不影响仿真）。 */
-function npcHeadOffset(pose: NpcPose): number {
-  switch (pose) {
-    case 'writing':
-      return -0.07;
-    case 'looking':
-      return 0.02;
-    case 'chin':
-      return -0.03;
-    case 'stretch':
-      return 0.1;
-  }
-}
-
 export class SceneRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -100,17 +65,11 @@ export class SceneRenderer {
 
   private readonly teacherGroup = new THREE.Group();
   private readonly teacherArm: THREE.Mesh;
-  private readonly bodies: THREE.InstancedMesh;
-  private readonly heads: THREE.InstancedMesh;
-  private readonly hands: THREE.InstancedMesh;
+  private readonly studentParts: StudentParts;
   private readonly projectileMeshes: THREE.Mesh[] = [];
   private readonly projectileMats = new Map<ProjectileType, THREE.MeshBasicMaterial>();
   private readonly smokeMeshes: THREE.Mesh[] = [];
   private readonly disposables: Array<{ dispose(): void }> = [];
-  private readonly dummy = new THREE.Object3D();
-  private readonly colorNpc = new THREE.Color(0x6f7f9a);
-  private readonly colorPrankster = new THREE.Color(0x2f6fdf);
-  private readonly colorSkin = new THREE.Color(0xe8c39e);
   private readonly cctvCamera = new THREE.PerspectiveCamera(CCTV.verticalFovDeg, CCTV.width / CCTV.height, 0.06, 60);
   private readonly cctvTarget = new THREE.WebGLRenderTarget(CCTV.width, CCTV.height, {
     depthBuffer: true,
@@ -187,22 +146,9 @@ export class SceneRenderer {
     this.teacherArm = this.buildTeacher();
     this.scene.add(this.teacherGroup);
 
-    // 28 名学生用 InstancedMesh：3 次 draw call 画完整个教室的人
-    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const headGeo = new THREE.SphereGeometry(0.5, 12, 10);
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
-    this.disposables.push(boxGeo, headGeo, bodyMat, headMat);
-    this.bodies = new THREE.InstancedMesh(boxGeo, bodyMat, STUDENT_POOL);
-    this.heads = new THREE.InstancedMesh(headGeo, headMat, STUDENT_POOL);
-    this.hands = new THREE.InstancedMesh(boxGeo, bodyMat, STUDENT_POOL);
-    for (const m of [this.bodies, this.heads, this.hands]) {
-      m.count = 0;
-      m.frustumCulled = false; // 实例位置每帧都变，包围球不维护
-      m.castShadow = true;
-      m.receiveShadow = true;
-      this.scene.add(m);
-    }
+    // 学生：6 个 InstancedMesh（躯干 / 头 / 头发 / 手臂 / 腿 / 鞋）画完整个教室的人
+    this.studentParts = createStudentParts(this.scene, STUDENT_POOL);
+    this.disposables.push(this.studentParts);
 
     const projGeo = new THREE.SphereGeometry(1, 8, 6);
     this.disposables.push(projGeo);
@@ -232,97 +178,52 @@ export class SceneRenderer {
   }
 
   /**
-   * 程序化低模老师。**正面朝 -z**，与引擎的朝向约定一致
-   * （forward = (-sin yaw, -cos yaw)），鼻子是给玩家判断「背身 / 回头」用的朝向标记。
+   * 程序化老师：西装 + 衬衫领口 + 头 / 头发 / 眼镜 / 鼻子 + 双臂 + 腿鞋。
+   * **正面朝 -z**，与引擎的朝向约定一致（forward = (-sin yaw, -cos yaw)）；
+   * 鼻子与眼镜是给玩家判断「背身 / 回头」用的朝向标记，**不能删**。
    */
   private buildTeacher(): THREE.Mesh {
-    const suit = new THREE.MeshStandardMaterial({ color: 0x3b4a6b });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xe8c39e });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1b1b1b });
-    this.disposables.push(suit, skin, dark);
+    const suit = new THREE.MeshStandardMaterial({ color: 0x33415c, roughness: 0.75 });
+    const shirt = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.8 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xe8c39e, roughness: 0.8 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.7 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x241c18, roughness: 0.85 });
+    this.disposables.push(suit, shirt, skin, dark, hairMat);
 
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.82, 0.24), dark);
-    legs.position.y = 0.41;
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.26), suit);
-    torso.position.y = 1.13;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12), skin);
-    head.position.y = 1.6;
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.1), dark);
-    nose.position.set(0, 1.58, -0.2);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.5, 0.1), suit);
-    arm.position.set(0.29, 1.2, -0.02);
-    this.disposables.push(legs.geometry, torso.geometry, head.geometry, nose.geometry, arm.geometry);
+    const add = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+    ): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.disposables.push(geo);
+      this.teacherGroup.add(mesh);
+      return mesh;
+    };
 
-    this.teacherGroup.add(legs, torso, head, nose, arm);
-    return arm;
+    for (const sx of [-0.1, 0.1]) {
+      add(new RoundedBoxGeometry(0.16, 0.82, 0.18, 2, 0.05), dark, sx, 0.41, 0);
+      add(new RoundedBoxGeometry(0.16, 0.08, 0.26, 2, 0.03), dark, sx, 0.04, -0.03);
+    }
+    add(new RoundedBoxGeometry(0.46, 0.62, 0.26, 3, 0.07), suit, 0, 1.13, 0);
+    add(new THREE.BoxGeometry(0.14, 0.3, 0.02), shirt, 0, 1.26, -0.135);
+    add(new THREE.SphereGeometry(0.17, 20, 16), skin, 0, 1.6, 0);
+    add(new THREE.SphereGeometry(0.178, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat, 0, 1.61, 0.012);
+    add(new THREE.BoxGeometry(0.26, 0.05, 0.02), dark, 0, 1.63, -0.165);
+    add(new THREE.BoxGeometry(0.06, 0.06, 0.09), skin, 0, 1.58, -0.19);
+    add(new RoundedBoxGeometry(0.11, 0.52, 0.11, 2, 0.04), suit, -0.29, 1.16, 0);
+    return add(new RoundedBoxGeometry(0.11, 0.52, 0.11, 2, 0.04), suit, 0.29, 1.2, -0.02);
   }
 
   setSize(width: number, height: number): void {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / Math.max(height, 1);
     this.camera.updateProjectionMatrix();
-  }
-
-  private updateStudents(students: readonly StudentView[], disguisePranksters: boolean): void {
-    const d = this.dummy;
-    let n = 0;
-    let hands = 0;
-    for (const s of students) {
-      if (s.isActive || s.posture === 'expelled' || n >= STUDENT_POOL) continue;
-      const spec = bodySpec(s.posture);
-      const fx = -Math.sin(s.rotationY);
-      const fz = -Math.cos(s.rotationY);
-
-      d.position.set(s.position.x, s.position.y + spec.h / 2, s.position.z);
-      d.rotation.set(0, s.rotationY, 0);
-      d.scale.set(spec.w, spec.h, spec.d);
-      d.updateMatrix();
-      this.bodies.setMatrixAt(n, d.matrix);
-      this.bodies.setColorAt(
-        n,
-        !disguisePranksters && s.role === 'prankster' ? this.colorPrankster : this.colorNpc,
-      );
-
-      const headY =
-        spec.headY +
-        (s.role === 'npc' && s.posture === 'seated' ? npcHeadOffset(s.npcPose) : 0) -
-        (s.headLowered ? 0.1 : 0);
-      d.position.set(
-        s.position.x + fx * spec.headFwd,
-        s.position.y + headY,
-        s.position.z + fz * spec.headFwd,
-      );
-      d.rotation.set(0, s.rotationY, 0);
-      d.scale.set(0.3, 0.3, 0.3);
-      d.updateMatrix();
-      this.heads.setMatrixAt(n, d.matrix);
-      this.heads.setColorAt(n, this.colorSkin);
-
-      // 只有手抬到嘴边（作案中）才画手：这是玩家判断队友是否在整活的可见线索
-      if (s.handRaised && hands < STUDENT_POOL) {
-        d.position.set(
-          s.position.x + fx * 0.26,
-          s.position.y + 1.0,
-          s.position.z + fz * 0.26,
-        );
-        d.rotation.set(0, s.rotationY, 0);
-        d.scale.set(0.09, 0.09, 0.16);
-        d.updateMatrix();
-        this.hands.setMatrixAt(hands, d.matrix);
-        this.hands.setColorAt(hands, this.colorSkin);
-        hands++;
-      }
-      n++;
-    }
-    this.bodies.count = n;
-    this.heads.count = n;
-    this.hands.count = hands;
-    this.bodies.instanceMatrix.needsUpdate = true;
-    this.heads.instanceMatrix.needsUpdate = true;
-    this.hands.instanceMatrix.needsUpdate = true;
-    if (this.bodies.instanceColor) this.bodies.instanceColor.needsUpdate = true;
-    if (this.heads.instanceColor) this.heads.instanceColor.needsUpdate = true;
-    if (this.hands.instanceColor) this.hands.instanceColor.needsUpdate = true;
   }
 
   private renderCctv(feeds: readonly CctvFeedView[], nowMs: number): void {
@@ -375,7 +276,7 @@ export class SceneRenderer {
     this.teacherArm.rotation.x = t.isWritingBoard ? -2.1 : 0;
     this.teacherArm.position.y = t.isWritingBoard ? 1.42 : 1.2;
 
-    this.updateStudents(view.students, view.disguisePranksters);
+    updateStudentParts(this.studentParts, view.students, view.disguisePranksters, STUDENT_POOL);
 
     for (let i = 0; i < this.projectileMeshes.length; i++) {
       const mesh = this.projectileMeshes[i];
@@ -414,9 +315,6 @@ export class SceneRenderer {
 
   dispose(): void {
     for (const d of this.disposables) d.dispose();
-    this.bodies.dispose();
-    this.heads.dispose();
-    this.hands.dispose();
     this.renderer.dispose();
   }
 }
