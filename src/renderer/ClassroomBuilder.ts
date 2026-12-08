@@ -6,6 +6,7 @@ import {
   bannerTexture,
   blackboardReportTexture,
   blackboardTexture,
+  ceilingTileTexture,
   posterTexture,
   terrazzoTexture,
   woodFloorTexture,
@@ -157,12 +158,27 @@ export function buildClassroom(scene: THREE.Scene, colliders: readonly ColliderB
 
   // ---------- 天花板与灯具 ----------
   // 天花板朝下，太阳光打不到背面：靠自发光模拟日光灯照亮，否则会变成一片暗灰。
-  const ceilMat = mat(0xf7f5ef, 0.95, { emissive: 0xfff8ee, emissiveIntensity: 0.5 });
-  const ceilRoom = new THREE.Mesh(own(new THREE.PlaneGeometry(roomW, roomD)), ceilMat);
+  // 矿棉板吊顶：贴图同时用作 map 与 emissiveMap —— 天花板靠自发光才不暗，
+  // 只给 map 的话板缝会被自发光冲掉，仍然是一片纯白。
+  const ceilRoomTex = own(ceilingTileTexture(roomW / 0.6, roomD / 0.6));
+  const ceilRoomMat = mat(0xffffff, 0.95, {
+    map: ceilRoomTex,
+    emissive: 0xfff8ee,
+    emissiveMap: ceilRoomTex,
+    emissiveIntensity: 0.5,
+  });
+  const ceilCorTex = own(ceilingTileTexture(corW / 0.6, roomD / 0.6));
+  const ceilCorMat = mat(0xffffff, 0.95, {
+    map: ceilCorTex,
+    emissive: 0xfff8ee,
+    emissiveMap: ceilCorTex,
+    emissiveIntensity: 0.5,
+  });
+  const ceilRoom = new THREE.Mesh(own(new THREE.PlaneGeometry(roomW, roomD)), ceilRoomMat);
   ceilRoom.rotation.x = Math.PI / 2;
   ceilRoom.position.set(roomCX, WALL_HEIGHT, roomCZ);
   group.add(ceilRoom);
-  const ceilCor = new THREE.Mesh(own(new THREE.PlaneGeometry(corW, roomD)), ceilMat);
+  const ceilCor = new THREE.Mesh(own(new THREE.PlaneGeometry(corW, roomD)), ceilCorMat);
   ceilCor.rotation.x = Math.PI / 2;
   ceilCor.position.set(corCX, WALL_HEIGHT, roomCZ);
   group.add(ceilCor);

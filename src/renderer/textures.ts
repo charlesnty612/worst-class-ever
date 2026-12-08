@@ -351,3 +351,25 @@ export function contactShadowTexture(): THREE.CanvasTexture {
   t.wrapT = THREE.ClampToEdgeWrapping;
   return t;
 }
+
+/**
+ * 矿棉板吊顶：浅色底 + 细碎斑点 + 一圈板缝（一张贴图 = 一块 0.6m 的板）。
+ * 天花板是自发光材质（太阳照不到背面），所以这张贴图要同时当 map 与 emissiveMap：
+ * 只给 map 的话板缝会被自发光冲掉，仍然是一片纯白。
+ */
+export function ceilingTileTexture(repeatX: number, repeatY: number): THREE.CanvasTexture {
+  const [c, ctx] = canvas(256, 256);
+  const r = rnd(9041);
+  ctx.fillStyle = '#f2efe8';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 700; i++) {
+    ctx.fillStyle = `rgba(120, 112, 100, ${0.03 + r() * 0.05})`;
+    const s = 1 + r() * 2;
+    ctx.fillRect(r() * 256, r() * 256, s, s);
+  }
+  // 板缝画在贴图边缘，平铺后自然连成网格
+  ctx.fillStyle = 'rgba(128, 122, 110, 0.55)';
+  ctx.fillRect(0, 0, 256, 3);
+  ctx.fillRect(0, 0, 3, 256);
+  return finish(c, repeatX, repeatY);
+}

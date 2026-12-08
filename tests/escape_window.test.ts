@@ -64,3 +64,25 @@ describe('玩家老师模式：开溜窗口', () => {
     expect(r.maxProgress).toBeGreaterThan(0.6);
   });
 });
+
+/**
+ * D31 裁决的看守测试（2026-12-09）：开溜机制对玩家**可达**，不是数学死锁。
+ * 玩家板书没有硬上限 —— writing = input.writeBoard && onPodium && facingBoard，可一直按住 R。
+ * 阈值 = escapeRequiresBoardSec(1s) + escapeHoldSec(4s) = 连续板书 5s。
+ */
+describe('玩家老师模式：开溜窗口可达性（D31 裁决看守）', () => {
+  it('连续板书 5.5s 时 AI 罚站学生开溜成功（阈值 5s，留 0.5s 余量）', () => {
+    const { engine } = detainedEngine();
+    const r = writeBoardFor(engine, 5.5);
+    expect(r.escapes).toBe(1);
+    expect(r.posture).not.toBe('detention');
+  });
+
+  it('连续板书 4.5s 时仍放不走：阈值未到，进度封顶 <1', () => {
+    const { engine } = detainedEngine();
+    const r = writeBoardFor(engine, 4.5);
+    expect(r.escapes).toBe(0);
+    expect(r.maxProgress).toBeLessThan(1);
+    expect(r.maxProgress).toBeGreaterThan(0.8);
+  });
+});
