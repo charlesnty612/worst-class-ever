@@ -68,8 +68,12 @@ export class ProjectileSystem {
       p.position.z = nz;
       p.travelled += stepLen;
 
-      // 只有老师的粉笔 / 黑板擦会击晕学生；学生自己扔的道具不会误伤
-      if (param.hitsStudents) {
+      // 只有老师的粉笔 / 黑板擦会击晕学生；学生自己扔的道具不会误伤。
+      //
+      // 范围伤害（黑板擦）**不在这里做逐目标判定**：按「目标半径 + hitRadius」提前引爆，
+      // 落点会比真正的 AOE 中心早约 2m，结果只打得到最近的一个人（单测抓到的缺陷）。
+      // 范围伤害统一由 GameEngine.onProjectileHit 在落地处按 hitRadius 结算。
+      if (param.hitsStudents && !param.areaDamage) {
         for (const t of targets) {
           const ox = p.position.x - t.position.x;
           const oz = p.position.z - t.position.z;

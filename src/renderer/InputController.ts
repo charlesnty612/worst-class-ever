@@ -19,6 +19,9 @@ const HANDLED_KEYS = new Set([
   'Digit1',
   'Digit2',
   'Digit3',
+  'ShiftLeft',
+  'ShiftRight',
+  'KeyR',
 ]);
 
 const ITEM_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2 };
@@ -42,6 +45,9 @@ export class InputController {
   private pendingSit = false;
   private pendingSwitch = false;
   private pendingItem = -1;
+  private pendingChalk = false;
+  private pendingEraser = false;
+  private pendingArrest = false;
   private lastSwitchAt = -Infinity;
   private rightMouse = false;
   private expectingProgrammaticExit = false;
@@ -121,11 +127,19 @@ export class InputController {
       toggleSit: this.pendingSit,
       switchNext: this.pendingSwitch,
       useItem: this.pendingItem,
+      sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
+      throwChalk: this.pendingChalk,
+      throwEraser: this.pendingEraser,
+      arrest: this.pendingArrest,
+      writeBoard: k.has('KeyR'),
     };
     this.pendingCrawl = false;
     this.pendingSit = false;
     this.pendingSwitch = false;
     this.pendingItem = -1;
+    this.pendingChalk = false;
+    this.pendingEraser = false;
+    this.pendingArrest = false;
     return snap;
   }
 
@@ -148,6 +162,9 @@ export class InputController {
     this.pendingSit = false;
     this.pendingSwitch = false;
     this.pendingItem = -1;
+    this.pendingChalk = false;
+    this.pendingEraser = false;
+    this.pendingArrest = false;
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -168,6 +185,7 @@ export class InputController {
         this.pendingSwitch = true;
       }
     }
+    if (e.code === 'KeyE') this.pendingArrest = true;
     const slot = ITEM_KEYS[e.code];
     if (slot !== undefined) this.pendingItem = slot;
   };
@@ -183,7 +201,11 @@ export class InputController {
 
   private readonly onMouseDown = (e: MouseEvent): void => {
     if (!this.active) return;
-    if (e.button === 2) this.rightMouse = true;
+    if (e.button === 0) this.pendingChalk = true;
+    if (e.button === 2) {
+      this.rightMouse = true;
+      this.pendingEraser = true;
+    }
   };
 
   private readonly onMouseUp = (e: MouseEvent): void => {

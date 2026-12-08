@@ -1,14 +1,33 @@
-import { BODY, PRANKSTER_SEATS, SEAT_FACING_YAW, buildColliders, buildSeats, floorHeightAt } from '../data/maps';
-import { STAMINA, TEACHERS } from '../data/teachers';
+import {
+  BODY,
+  HEIGHTS,
+  PODIUM,
+  PRANKSTER_SEATS,
+  SEAT_FACING_YAW,
+  buildColliders,
+  buildSeats,
+  floorHeightAt,
+} from '../data/maps';
+import {
+  BOARD_DUTY,
+  CHALK,
+  DETENTION,
+  ERASER,
+  MISJUDGE,
+  STAMINA,
+  TEACHERS,
+  TEACHER_MOVE,
+} from '../data/teachers';
 import { ITEM_EFFECT, PROJECTILE_PARAMS } from '../data/items';
 import { TASKS } from '../data/tasks';
-import { TeacherAI } from '../ai/TeacherAI';
+import { TeacherAI, solveBallistic } from '../ai/TeacherAI';
+import { CctvSystem } from './CctvSystem';
 import { PranksterAI } from '../ai/PranksterAI';
 import { NpcAI } from '../ai/NpcAI';
 import { DetentionSystem, type StudentIntent } from './DetentionSystem';
 import { DualLayerGridNav } from './DualLayerGridNav';
 import { ItemSystem } from './ItemSystem';
-import { canStandUp, moveBody } from './Physics3D';
+import { canStandUp, moveBody, raycast } from './Physics3D';
 import { ProjectileSystem, type HitTarget, type ProjectileHit } from './ProjectileSystem';
 import { SoundBus } from './SoundBus';
 import { TaskSystem } from './TaskSystem';
@@ -27,6 +46,8 @@ import type {
 } from '../types/game';
 
 export interface MatchConfig {
+  /** 玩家扮演谁。'prankster' = 捣蛋学生（Slice 1~2），'teacher' = 严厉老师（Slice 3） */
+  playerRole: 'teacher' | 'prankster';
   durationSec: number;
   targetScore: number;
   difficulty: DifficultyLevel;
@@ -44,6 +65,7 @@ export interface MatchConfig {
 }
 
 export const DEFAULT_CONFIG: MatchConfig = {
+  playerRole: 'prankster',
   durationSec: 240,
   /**
    * 4 人团队局的目标分。**由无头仿真标定，不是拍脑袋**。
@@ -91,6 +113,16 @@ export interface InputSnapshot {
   switchNext: boolean;
   /** 1 / 2 / 3（边沿）：使用对应槽位的道具；-1 = 本 tick 没有 */
   useItem: number;
+  /** 老师模式：Shift 冲刺 */
+  sprint: boolean;
+  /** 老师模式：鼠标左键扔粉笔（边沿） */
+  throwChalk: boolean;
+  /** 老师模式：鼠标右键扔黑板擦（边沿） */
+  throwEraser: boolean;
+  /** 老师模式：E 贴身逮捕（边沿） */
+  arrest: boolean;
+  /** 老师模式：按住 R 在讲台写板书 */
+  writeBoard: boolean;
 }
 
 export const IDLE_INPUT: InputSnapshot = {
@@ -107,6 +139,11 @@ export const IDLE_INPUT: InputSnapshot = {
   toggleSit: false,
   switchNext: false,
   useItem: -1,
+  sprint: false,
+  throwChalk: false,
+  throwEraser: false,
+  arrest: false,
+  writeBoard: false,
 };
 
 /** 「自由」= 可以被 Tab 切过去接管的状态。 */
@@ -182,6 +219,11 @@ export class GameEngine implements World {
   private readonly items: ItemSystem;
   private readonly ai: TeacherAI | null;
   private readonly npcAI: NpcAI;
+  private readonly cctv: CctvSystem;
+  /** 玩家老师：本段板书已连续写了多久 */
+  private boardWriteAccum = 0;
+  /** 玩家老师：板书是否已超时（超时只罚一次） */
+  private boardOverdue = false;
   private readonly pranksterAIs = new Map<string, PranksterAI>();
   private readonly stunReturn = new Map<string, StudentEntity['posture']>();
   private active: StudentEntity;
@@ -233,10 +275,14 @@ export class GameEngine implements World {
     }
 
     this.active = this.pranksters[0];
+    if (this.config.playerRole === 'teacher') {
+      // 老师模式没有「玩家控制的学生」：四名捣蛋学生全部由 AI 接管
+      for (const s of this.pranksters) s.isPlayer = false;
+    }
 
     this.teacher = {
       id: 'teacher',
-      isPlayer: false,
+      isPlayer: this.config.playerRole === 'teacher',
       position: { x: 5.125, y: 0.25, z: 1.0 },
       velocity: { x: 0, y: 0, z: 0 },
       rotationY: Math.PI,
@@ -260,8 +306,8 @@ export class GameEngine implements World {
 
     this.match = {
       phase: 'playing',
-      playerRole: 'prankster',
-      activeControlledStudentId: this.active.id,
+      playerRole: this.config.playerRole,
+      activeControlledStudentId: this.config.playerRole === 'teacher' ? null : this.active.id,
       mapId: 'classroom_day',
       difficulty: this.config.difficulty,
       timeRemaining: this.config.durationSec,
@@ -279,10 +325,15 @@ export class GameEngine implements World {
     this.items = new ItemSystem(this);
     for (const s of this.pranksters) this.items.give(s);
 
-    const aiEnabled = this.config.teacherAI;
-    this.ai = aiEnabled ? new TeacherAI(this, TEACHERS[this.config.difficulty]) : null;
+    const role = this.config.playerRole;
+    // 老师模式下没有 AI 老师（玩家就是老师）；捣蛋学生则全部由 AI 接管
+    const wantTeacherAI = role === 'prankster' && this.config.teacherAI;
+    const wantPranksterAI =
+      role === 'teacher' ? this.config.teammateAI : this.config.teacherAI && this.config.teammateAI;
+    this.ai = wantTeacherAI ? new TeacherAI(this, TEACHERS[this.config.difficulty]) : null;
     this.npcAI = new NpcAI(this, mulberry32(this.config.seed ^ 0x51ed270b));
-    if (aiEnabled && this.config.teammateAI) {
+    this.cctv = new CctvSystem(this);
+    if (wantPranksterAI) {
       this.pranksters.forEach((s, i) => {
         // 独立随机流：队友 AI 绝不消耗老师的 RNG
         const stream = mulberry32((this.config.seed ^ 0x9e3779b9) + i * 7919);
@@ -437,17 +488,19 @@ export class GameEngine implements World {
     this.time += dt;
     this.match.timeRemaining = Math.max(0, this.match.timeRemaining - dt);
 
-    if (input.switchNext) this.switchToNext();
+    const isTeacher = this.match.playerRole === 'teacher';
+    if (!isTeacher && input.switchNext) this.switchToNext();
 
-    // 1) 玩家控制的学生
+    // 1) 玩家控制的角色
     const active = this.active;
-    this.updatePlayerStudent(active, input, dt);
+    if (isTeacher) this.updatePlayerTeacher(input, dt);
+    else this.updatePlayerStudent(active, input, dt);
 
-    // 2) AI 队友：意图 + 姿态切换请求
+    // 2) AI 捣蛋学生：意图 + 姿态切换请求
     const intents = new Map<string, StudentIntent>();
-    intents.set(active.id, { interact: input.interact, pretend: input.pretend });
+    if (!isTeacher) intents.set(active.id, { interact: input.interact, pretend: input.pretend });
     for (const s of this.pranksters) {
-      if (s.id === active.id) continue;
+      if (!isTeacher && s.id === active.id) continue;
       const ai = this.pranksterAIs.get(s.id);
       if (!ai) {
         this.updateAiStudent(s, dt, { interact: false, pretend: false });
@@ -488,6 +541,13 @@ export class GameEngine implements World {
     // 7) 声波
     const heard = this.sound.drain();
     if (heard.length > 0 && this.ai) this.ai.hear(heard);
+
+    // 7b) 监控探头：只属于**老师阵营**（方案 §3.5）。学生模式下不跑——
+    // 否则等于给 AI 老师多一条感知通道，会冲掉 Slice 1/2 已标定的数值。
+    if (isTeacher) {
+      this.cctv.tick(dt);
+      this.cctv.decay(dt);
+    }
 
     // 8) 烟雾
     this.updateSmokes(dt);
@@ -686,7 +746,209 @@ export class GameEngine implements World {
     }
   }
 
+  // ---- 老师模式（Slice 3）----
+
+  /** 玩家老师的单步更新：移动 / 冲刺 / 板书 / 粉笔 / 黑板擦 / 逮捕 / 押送。 */
+  private updatePlayerTeacher(input: InputSnapshot, dt: number): void {
+    const t = this.teacher;
+    t.chalkCooldown = Math.max(0, t.chalkCooldown - dt);
+    t.eraserCooldown = Math.max(0, t.eraserCooldown - dt);
+    t.rageSpeedTimer = Math.max(0, t.rageSpeedTimer - dt);
+    t.blindTimer = Math.max(0, t.blindTimer - dt);
+    t.stateTime += dt;
+
+    // 误抓僵直：动不了
+    if (t.misjudgeStunTimer > 0) {
+      t.misjudgeStunTimer = Math.max(0, t.misjudgeStunTimer - dt);
+      return;
+    }
+
+    const sprinting = input.sprint && t.stamina > 0;
+    const speed =
+      (sprinting ? TEACHER_MOVE.sprint : TEACHER_MOVE.walk) *
+      (t.rageSpeedTimer > 0 ? STAMINA.rageSpeedMult : 1);
+    if (sprinting) t.stamina = Math.max(0, t.stamina - STAMINA.sprintPerSec * dt);
+
+    const sin = Math.sin(input.yaw);
+    const cos = Math.cos(input.yaw);
+    let mx = -sin * input.forward + cos * input.strafe;
+    let mz = -cos * input.forward - sin * input.strafe;
+    const len = Math.hypot(mx, mz);
+    if (len > 1e-6) {
+      mx /= len;
+      mz /= len;
+      const next = moveBody(
+        t.position,
+        BODY.standing.radius,
+        BODY.standing.height,
+        mx * speed * dt,
+        mz * speed * dt,
+        this.colliders,
+      );
+      t.position.x = next.x;
+      t.position.z = next.z;
+    }
+    t.position.y = floorHeightAt(t.position.x, t.position.z);
+    t.rotationY = input.yaw;
+
+    // 板书硬约束（方案 §3.1）：必须站在讲台上按住 R；连续写满 writeSec 才算完成一段
+    const onPodium =
+      t.position.x >= PODIUM.minX &&
+      t.position.x <= PODIUM.maxX &&
+      t.position.z >= PODIUM.minZ &&
+      t.position.z <= PODIUM.maxZ;
+    const writing = input.writeBoard && onPodium;
+    t.isWritingBoard = writing;
+    if (writing) {
+      t.stamina = Math.min(t.maxStamina, t.stamina + STAMINA.boardRegenPerSec * dt);
+      // lectureProgress 满 100 后无额外效果（方案 C15 指出原方案未定义，本轮定为纯表现）
+      t.lectureProgress = Math.min(100, t.lectureProgress + (100 / 7 / BOARD_DUTY.writeSec) * dt);
+      this.boardWriteAccum += dt;
+      if (this.boardWriteAccum >= BOARD_DUTY.writeSec) {
+        this.boardWriteAccum = 0;
+        t.boardDutyTimer = 0;
+        this.boardOverdue = false;
+        this.pushEvent({ type: 'board_duty_done', time: this.time });
+      }
+    } else {
+      this.boardWriteAccum = 0;
+      t.boardDutyTimer += dt;
+      if (t.boardDutyTimer > BOARD_DUTY.maxSec && !this.boardOverdue) {
+        this.boardOverdue = true;
+        t.stamina = Math.max(0, t.stamina - BOARD_DUTY.penalty);
+        this.pushEvent({ type: 'board_duty_overdue', time: this.time });
+      }
+    }
+
+    if (input.throwChalk && t.chalkCooldown <= 0 && t.stamina >= STAMINA.chalkCost) {
+      this.playerThrow('chalk', input);
+    }
+    if (input.throwEraser && t.eraserCooldown <= 0 && t.stamina >= ERASER.staminaCost) {
+      this.playerThrow('eraser', input);
+    }
+    if (input.arrest) this.tryArrest();
+    this.updatePlayerEscort();
+  }
+
+  /** 准星指向的世界坐标（射线打到墙 / 地面 / 最远射程处）。 */
+  private aimPoint(yaw: number, pitch: number, maxDist: number): Vec3 {
+    const t = this.teacher;
+    const eye: Vec3 = { x: t.position.x, y: t.position.y + HEIGHTS.teacherEyeGround, z: t.position.z };
+    const cosP = Math.cos(pitch);
+    const dir: Vec3 = { x: -Math.sin(yaw) * cosP, y: Math.sin(pitch), z: -Math.cos(yaw) * cosP };
+    let d = maxDist;
+    const blocked = raycast(eye, dir, maxDist, this.colliders, this.smokeList);
+    if (blocked < d) d = blocked;
+    // 地面不是碰撞盒：俯视时按地面求交
+    if (dir.y < -1e-6) {
+      const toFloor = (0.05 - eye.y) / dir.y;
+      if (toFloor >= 0 && toFloor < d) d = toFloor;
+    }
+    return { x: eye.x + dir.x * d, y: eye.y + dir.y * d, z: eye.z + dir.z * d };
+  }
+
+  /** 玩家老师投掷：按准星落点解抛物线，解不出来就按准星方向直抛。 */
+  private playerThrow(kind: 'chalk' | 'eraser', input: InputSnapshot): void {
+    const t = this.teacher;
+    const spec = kind === 'chalk' ? CHALK : ERASER;
+    const origin: Vec3 = { x: t.position.x, y: t.position.y + spec.handHeight, z: t.position.z };
+    const target = this.aimPoint(input.yaw, input.pitch, spec.range);
+    const v = solveBallistic(origin, target, spec.speed, spec.gravity);
+    if (v) {
+      this.projectiles.spawn(kind, t.id, origin, v);
+    } else {
+      const cosP = Math.cos(input.pitch);
+      this.projectiles.spawn(kind, t.id, origin, {
+        x: -Math.sin(input.yaw) * cosP * spec.speed,
+        y: Math.sin(input.pitch) * spec.speed,
+        z: -Math.cos(input.yaw) * cosP * spec.speed,
+      });
+    }
+    if (kind === 'chalk') {
+      t.stamina = Math.max(0, t.stamina - STAMINA.chalkCost);
+      t.chalkCooldown = CHALK.cooldownSec;
+      this.pushEvent({ type: 'chalk_thrown', time: this.time });
+    } else {
+      t.stamina = Math.max(0, t.stamina - ERASER.staminaCost);
+      t.eraserCooldown = ERASER.cooldownSec;
+      this.pushEvent({ type: 'eraser_thrown', time: this.time });
+    }
+  }
+
+  /**
+   * 贴身按 E：
+   * - 目标是**被击晕的捣蛋学生** ⇒ 逮捕；
+   * - 目标是**任何其他学生**（普通 NPC，或没被击晕的捣蛋学生）⇒ 误抓：
+   *   全屏红字 + 扣 45 体力 + 1.5s 僵直。
+   *
+   * 不设「只对 NPC 罚」是为了堵掉「按 E 试探谁是捣蛋学生」的免费探查：
+   * 没击晕就按 E 一律挨罚。
+   */
+  private tryArrest(): void {
+    const t = this.teacher;
+    let best: StudentEntity | null = null;
+    let bestD: number = DETENTION.arrestRange;
+    for (const s of this.students) {
+      if (s.posture === 'expelled' || s.posture === 'escort' || s.posture === 'detention') continue;
+      const d = Math.hypot(s.position.x - t.position.x, s.position.z - t.position.z);
+      if (d < bestD) {
+        bestD = d;
+        best = s;
+      }
+    }
+    if (!best) return;
+
+    if (best.role === 'prankster' && best.posture === 'stunned') {
+      this.arrestStudent(best);
+      // 逮捕后姿态可能已变（escort）或直接退场，必须重新读，不能用窄化后的 'stunned'
+      const after = this.findStudent(best.id);
+      t.targetId = after && after.posture === 'escort' ? after.id : null;
+      t.rageSpeedTimer = STAMINA.rageSpeedSec;
+      return;
+    }
+
+    t.stamina = Math.max(0, t.stamina - MISJUDGE.staminaCost);
+    t.misjudgeStunTimer = MISJUDGE.stunSec;
+    this.pushEvent({ type: 'misjudge', studentId: best.id, time: this.time });
+  }
+
+  /** 玩家老师押送：学生跟在我身后 0.6m，走到罚站位附近即完成。 */
+  private updatePlayerEscort(): void {
+    const t = this.teacher;
+    const id = t.targetId;
+    if (!id) return;
+    const s = this.findStudent(id);
+    if (!s || s.posture !== 'escort') {
+      t.targetId = null;
+      return;
+    }
+    s.position.x = t.position.x + Math.sin(t.rotationY) * 0.6;
+    s.position.z = t.position.z + Math.cos(t.rotationY) * 0.6;
+    s.position.y = floorHeightAt(s.position.x, s.position.z);
+    const zone = this.detentionZoneOf(s);
+    if (Math.hypot(zone.x - t.position.x, zone.z - t.position.z) < 0.6) {
+      this.completeEscort(s);
+      t.targetId = null;
+    }
+  }
+
+  /** 当前角色的相机眼位。 */
+  cameraEye(): Vec3 {
+    if (this.match.playerRole === 'teacher') {
+      const t = this.teacher;
+      return { x: t.position.x, y: t.position.y + HEIGHTS.teacherEyeGround, z: t.position.z };
+    }
+    const s = this.active;
+    return { x: s.position.x, y: s.position.y + this.eyeHeight(), z: s.position.z };
+  }
+
+  /** 监控探头（老师模式 HUD 与测试用）。 */
+  get cctvSystem(): CctvSystem {
+    return this.cctv;
+  }
+
   /** AI 队友的姿态切换请求 → 实际姿态变化。 */
+
   private applyAiWants(s: StudentEntity, w: { stand: boolean; crawl: boolean; sit: boolean }): void {
     if (w.sit && (s.posture === 'walking' || s.posture === 'crawling')) {
       const seat = this.seats[s.seatIndex];

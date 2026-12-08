@@ -202,6 +202,10 @@ export interface VisibilityTarget {
 export type EngineEvent =
   | { type: 'teacher_state'; state: TeacherEntity['aiState']; time: number }
   | { type: 'chalk_thrown'; time: number }
+  | { type: 'eraser_thrown'; time: number }
+  | { type: 'misjudge'; studentId: string; time: number }
+  | { type: 'board_duty_done'; time: number }
+  | { type: 'board_duty_overdue'; time: number }
   | { type: 'student_hit'; studentId: string; time: number }
   | { type: 'arrest'; studentId: string; time: number }
   | { type: 'detention_start'; studentId: string; time: number }

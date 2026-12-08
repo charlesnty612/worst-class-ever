@@ -1,5 +1,5 @@
 import { HEIGHTS } from '../data/maps';
-import { STUDENT } from '../data/teachers';
+import { STUDENT, SUSPICION } from '../data/teachers';
 import { isPointVisible } from './Physics3D';
 import type { ColliderBox, SmokeZone, StudentEntity, Vec3, VisibilitySample, VisibilityTarget } from '../types/game';
 
@@ -53,6 +53,62 @@ export function buildVisibilityTarget(s: StudentEntity): VisibilityTarget {
     case 'expelled':
       return { posture: 'expelled', samples: [] };
   }
+}
+
+/** 观察者（老师 / 监控）的水平视锥是否罩住 point。视锥只看 XZ 投影，不看俯仰。 */
+export function inCone(eye: Vec3, yaw: number, fovDeg: number, point: Vec3): boolean {
+  const dx = point.x - eye.x;
+  const dz = point.z - eye.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 1e-3) return true;
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  return (dx * fx + dz * fz) / d >= Math.cos((fovDeg * Math.PI) / 360);
+}
+
+/**
+ * 可疑度增速（每秒）。**AI 老师与 CCTV 共用这一份**，避免两套感知规则漂移。
+ *
+ * 感知公平性：只读位置 / 姿态 / `handRaised` / `isPeeking` / `isPretendingNote` 这些
+ * 可被观察的几何事实；**不读** `activeTaskId` / `isPlayer` / `suspicionLevel`。
+ */
+export function suspicionRate(
+  s: StudentEntity,
+  eye: Vec3,
+  yaw: number,
+  fovDeg: number,
+  visionRange: number,
+  colliders: readonly ColliderBox[],
+  smokes: readonly SmokeZone[],
+): number {
+  const target = buildVisibilityTarget(s);
+  const dist = Math.hypot(s.position.x - eye.x, s.position.z - eye.z);
+  const df = distanceFactor(dist);
+
+  if (target.posture === 'seated') {
+    // 端坐时看见头不算异常；手放桌面（0.85m）从侧面/背后看得见也是正常上课姿势。
+    // 只有**手抬到嘴边**（>0.95m）且被看见才算异常。
+    // 性能：手没抬起来时结果必然为 0（无论射线如何），所以 24 名 NPC 与所有未作案的
+    // 端坐学生直接跳过射线——只跳射线，调用方的怀疑度衰减与目标统计照常走。
+    const hand = s.handRaised ? target.samples.find((x) => x.part === 'hand') : undefined;
+    const handRaised = hand !== undefined && hand.point.y - s.position.y > STUDENT.handRaisedY - 0.05;
+    if (hand && handRaised && df > 0 && inCone(eye, yaw, fovDeg, hand.point)) {
+      if (isPointVisible(eye, hand.point, visionRange, colliders, smokes)) {
+        return SUSPICION.seatedHandPerSec * df * (s.isPretendingNote ? 0.5 : 1);
+      }
+    }
+    return 0;
+  }
+
+  if (target.samples.length === 0 || df <= 0) return 0;
+  let seen = 0;
+  for (const smp of target.samples) {
+    if (!inCone(eye, yaw, fovDeg, smp.point)) continue;
+    if (isPointVisible(eye, smp.point, visionRange, colliders, smokes)) seen++;
+  }
+  const frac = seen / target.samples.length;
+  const base = target.posture === 'walking' ? SUSPICION.walkingPerSec : SUSPICION.crawlingPerSec;
+  return base * frac * df;
 }
 
 /** 采样点中有多少个对 eye 可见（不考虑视锥，视锥由调用方判断）。 */

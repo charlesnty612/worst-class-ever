@@ -39,6 +39,27 @@ export const CHALK = {
   handHeight: 1.4,
 } as const;
 
+/** 黑板擦（方案 §3.3.4：右键 AOE，35 体力 / 次，冷却 3s，半径 1.8m）。 */
+export const ERASER = {
+  speed: 18,
+  range: 12,
+  cooldownSec: 3,
+  hitRadius: 1.8,
+  gravity: 9.8,
+  handHeight: 1.4,
+  staminaCost: 35,
+} as const;
+
+/**
+ * 教室监控探头（方案 §3.5「贴后墙 / 走廊」）。
+ * 实际摆在教室两个对角高位：监控挂得高，是老师看**桌底盲区**的核心手段，
+ * 所以两台分别从后排往前看、从讲台侧往后看，覆盖面互补。
+ */
+export const CCTV_CAMERAS: readonly { id: string; position: { x: number; y: number; z: number }; lookAt: { x: number; y: number; z: number } }[] = [
+  { id: 'cam_back', position: { x: 0.6, y: 2.6, z: 11.3 }, lookAt: { x: 5.2, y: 0.6, z: 5.0 } },
+  { id: 'cam_front', position: { x: 9.9, y: 2.6, z: 0.6 }, lookAt: { x: 5.0, y: 0.6, z: 6.5 } },
+];
+
 export const PACING = {
   patrolMinSec: 8,
   patrolMaxSec: 14,

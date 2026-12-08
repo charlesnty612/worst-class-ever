@@ -4,14 +4,13 @@ import {
   HEARING,
   PACING,
   STAMINA,
-  STUDENT,
   SUSPICION,
   TEACHER_MOVE,
   type TeacherDifficulty,
 } from '../data/teachers';
 import { isPointVisible } from '../core/Physics3D';
 import { PacingDirector } from '../core/PacingDirector';
-import { buildVisibilityTarget, distanceFactor } from '../core/Visibility';
+import { buildVisibilityTarget, suspicionRate } from '../core/Visibility';
 import type { World } from '../core/World';
 import type { SoundEvent, StudentEntity, TeacherEntity, Vec3 } from '../types/game';
 
@@ -180,38 +179,17 @@ export class TeacherAI {
         continue;
       }
 
-      const target = buildVisibilityTarget(s);
       const eye = this.eye();
-      const dist = Math.hypot(s.position.x - t.position.x, s.position.z - t.position.z);
-      const df = distanceFactor(dist);
-
-      let rate = 0;
-      if (target.posture === 'seated') {
-        // 端坐时看见头不算异常；手放桌面（0.85m）从侧面/背后看得见也是正常上课姿势。
-        // 只有**手抬到嘴边**（>0.95m）且被看见才算异常——这是可观察的几何事实，不是读取作案状态。
-        //
-        // 性能：手没抬起来时 rate 必然为 0（无论射线结果如何），
-        // 所以 24 名 NPC 与所有未作案的端坐学生直接跳过射线。
-        // 只跳射线、判定照常走：怀疑度衰减、worst / stareTarget 统计都不能少，
-        // 否则「刚停手但怀疑度仍 >60」的学生会凭空躲掉死亡凝视。
-        const hand = s.handRaised ? target.samples.find((x) => x.part === 'hand') : undefined;
-        const handRaised = hand !== undefined && hand.point.y - s.position.y > STUDENT.handRaisedY - 0.05;
-        if (hand && handRaised && df > 0 && this.inCone(hand.point)) {
-          if (isPointVisible(eye, hand.point, this.cfg.visionRange, this.world.colliders, this.world.smokes)) {
-            rate = SUSPICION.seatedHandPerSec * df * (s.isPretendingNote ? 0.5 : 1);
-          }
-        }
-      } else if (target.samples.length > 0 && df > 0) {
-        let seen = 0;
-        for (const smp of target.samples) {
-          if (!this.inCone(smp.point)) continue;
-          if (isPointVisible(eye, smp.point, this.cfg.visionRange, this.world.colliders, this.world.smokes)) seen++;
-        }
-        const frac = seen / target.samples.length;
-        const base = target.posture === 'walking' ? SUSPICION.walkingPerSec : SUSPICION.crawlingPerSec;
-        rate = base * frac * df;
-      }
-
+      // 与 CCTV 共用同一份可疑度规则（Visibility.suspicionRate），避免两套感知漂移
+      const rate = suspicionRate(
+        s,
+        eye,
+        t.rotationY,
+        this.cfg.fovDeg,
+        this.cfg.visionRange,
+        this.world.colliders,
+        this.world.smokes,
+      );
       if (rate > 0) s.suspicionLevel = Math.min(100, s.suspicionLevel + rate * dt);
       else s.suspicionLevel = Math.max(0, s.suspicionLevel - SUSPICION.decayPerSec * dt);
 
@@ -279,17 +257,6 @@ export class TeacherAI {
   private eye(): Vec3 {
     const t = this.world.teacher;
     return { x: t.position.x, y: t.position.y + HEIGHTS.teacherEyeGround, z: t.position.z };
-  }
-
-  private inCone(point: Vec3): boolean {
-    const t = this.world.teacher;
-    const dx = point.x - t.position.x;
-    const dz = point.z - t.position.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 1e-3) return true;
-    const fx = -Math.sin(t.rotationY);
-    const fz = -Math.cos(t.rotationY);
-    return (dx * fx + dz * fz) / d >= Math.cos((this.cfg.fovDeg * Math.PI) / 360);
   }
 
   /**
