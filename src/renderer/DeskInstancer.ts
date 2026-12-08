@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { DESK, HEIGHTS } from '../data/maps';
 import type { DeskDef } from '../types/game';
-import { bookCoverTexture, woodTexture } from './textures';
+import { bookCoverTexture, contactShadowTexture, woodTexture } from './textures';
 
 /** 书堆每本的厚度与本数：总高必须等于碰撞盒高度（bookPileTop - topY）。 */
 const BOOK_H = 0.095;
@@ -82,6 +82,21 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): () =>
   const chairSeats = instanced(new RoundedBoxGeometry(0.4, 0.04, 0.38, 2, 0.012), panelWood, desks.length);
   const chairBacks = instanced(new RoundedBoxGeometry(0.4, 0.3, 0.035, 2, 0.012), panelWood, desks.length);
   const chairLegs = instanced(new THREE.BoxGeometry(0.035, 0.4, 0.035), metal, desks.length * 4);
+  // 接地暗斑（烘焙式 AO）：纯黑软边椭圆，垫在课桌 + 椅子脚下，不投影也不受光。
+  const blobMat = own(
+    new THREE.MeshBasicMaterial({
+      map: own(contactShadowTexture()),
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    }),
+  );
+  const blobGeo = own(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+  const blobs = new THREE.InstancedMesh(blobGeo, blobMat, Math.max(desks.length, 1));
+  blobs.count = 0;
+  blobs.renderOrder = -1;
+  scene.add(blobs);
+  const blobScale = new THREE.Vector3();
 
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -143,6 +158,11 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): () =>
       }
     }
 
+    // 接地暗斑：盖住课桌 + 椅子占地，略微外扩
+    pos.set(cx, 0.005, cz + 0.14);
+    m.compose(pos, q.identity(), blobScale.set(DESK.width * 1.6, 1, (DESK.depth + 0.6) * 1.45));
+    blobs.setMatrixAt(i, m);
+
     // 座位 z 与 maps.ts buildSeats 一致（课桌后缘内侧 0.175m）；靠背在学生背后（+z）。
     const seatZ = d.minZ + DESK.depth - 0.175;
     pos.set(cx, 0.42, seatZ + 0.02);
@@ -164,7 +184,7 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): () =>
     }
   });
 
-  const all = [tops, legs, panels, rails, drawers, books, chairSeats, chairBacks, chairLegs];
+  const all = [tops, legs, panels, rails, drawers, books, chairSeats, chairBacks, chairLegs, blobs];
   for (const mesh of all) {
     mesh.count =
       mesh === books

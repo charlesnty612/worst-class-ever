@@ -326,3 +326,28 @@ export function smokePuffTexture(): THREE.CanvasTexture {
   t.wrapT = THREE.ClampToEdgeWrapping;
   return t;
 }
+
+/**
+ * 家具接地暗斑：烘焙式环境光遮蔽，垫在课桌 / 椅子脚下的软边椭圆黑影。
+ * 纯黑 + alpha，不参与光照；没有它低多边形家具会「浮」在地板上。
+ */
+export function contactShadowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const [c, ctx] = canvas(size, size);
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.translate(size / 2, size / 2);
+  ctx.scale(1, 0.78);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 0.47);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.9)');
+  g.addColorStop(0.55, 'rgba(0, 0, 0, 0.5)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(-size / 2, -size / 0.78, size, size / 0.78 * 2);
+  ctx.restore();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}

@@ -44,6 +44,7 @@ export interface StudentParts {
   legs: THREE.InstancedMesh;
   shoes: THREE.InstancedMesh;
   eyes: THREE.InstancedMesh;
+  hands: THREE.InstancedMesh;
   dispose(): void;
 }
 
@@ -75,7 +76,9 @@ export function createStudentParts(scene: THREE.Scene, pool: number): StudentPar
   const legs = make(new RoundedBoxGeometry(1, 1, 1, 2, 0.16), pool * 4);
   const shoes = make(new RoundedBoxGeometry(1, 1, 1, 2, 0.2), pool * 2);
   const eyes = make(new THREE.SphereGeometry(0.032, 12, 10), pool * 2, 0.3);
-  const all = [torso, head, hair, arms, legs, shoes, eyes];
+  // 手：袖口末端露出一点肤色，角色才不像「方管拼的」
+  const hands = make(new THREE.SphereGeometry(0.046, 12, 10), pool * 2, 0.75);
+  const all = [torso, head, hair, arms, legs, shoes, eyes, hands];
   return {
     torso,
     head,
@@ -84,6 +87,7 @@ export function createStudentParts(scene: THREE.Scene, pool: number): StudentPar
     legs,
     shoes,
     eyes,
+    hands,
     dispose(): void {
       for (const m of all) {
         scene.remove(m);
@@ -211,12 +215,19 @@ export function updateStudentParts(
     let legIdx = n * 4;
     let shoeIdx = n * 2;
 
+    /** 手臂 + 末端的手：袖子用校服色，手用肤色。 */
+    const putArm = (ax: number, ay: number, az: number, bx: number, by: number, bz: number): void => {
+      putSegment(parts.arms, armIdx, ax, ay, az, bx, by, bz, 0.078);
+      putBox(parts.hands, armIdx, bx, by, bz, 1, 1, 1);
+      armIdx++;
+    };
+
     if (s.posture === 'crawling') {
       // 趴：躯干放平，头前伸，四肢前后摊开
       putBox(parts.torso, n, 0, 0.24, 0.1, 0.36, 0.22, 0.62);
       putHead(0.36 + headTilt * 0.3, -0.5);
-      putSegment(parts.arms, armIdx++, 0.19, 0.22, -0.18, 0.19, 0.08, -0.62, 0.078);
-      putSegment(parts.arms, armIdx++, -0.19, 0.22, -0.18, -0.19, 0.08, -0.62, 0.078);
+      putArm(0.19, 0.22, -0.18, 0.19, 0.08, -0.62);
+      putArm(-0.19, 0.22, -0.18, -0.19, 0.08, -0.62);
       putSegment(parts.legs, legIdx++, 0.1, 0.2, 0.38, 0.1, 0.12, 0.84, 0.11);
       putSegment(parts.legs, legIdx++, -0.1, 0.2, 0.38, -0.1, 0.12, 0.84, 0.11);
       putBox(parts.shoes, shoeIdx++, 0.1, 0.1, 0.9, 0.1, 0.08, 0.18);
@@ -228,11 +239,11 @@ export function updateStudentParts(
       putHead(headY, 0);
       if (s.handRaised) {
         // 作案中：右手抬到嘴边（玩家判断队友是否在整活的可见线索）
-        putSegment(parts.arms, armIdx++, 0.19, 0.86, 0, 0.06, headY - 0.06, -0.17, 0.078);
-        putSegment(parts.arms, armIdx++, -0.19, 0.86, 0, -0.15, 0.79, -0.28, 0.078);
+        putArm(0.19, 0.86, 0, 0.06, headY - 0.06, -0.17);
+        putArm(-0.19, 0.86, 0, -0.15, 0.79, -0.28);
       } else {
-        putSegment(parts.arms, armIdx++, 0.19, 0.86, 0, 0.15, 0.79, -0.28, 0.078);
-        putSegment(parts.arms, armIdx++, -0.19, 0.86, 0, -0.15, 0.79, -0.28, 0.078);
+        putArm(0.19, 0.86, 0, 0.15, 0.79, -0.28);
+        putArm(-0.19, 0.86, 0, -0.15, 0.79, -0.28);
       }
       putSegment(parts.legs, legIdx++, 0.09, 0.47, 0.02, 0.09, 0.47, -0.36, 0.12);
       putSegment(parts.legs, legIdx++, 0.09, 0.47, -0.36, 0.09, 0.06, -0.36, 0.11);
@@ -246,11 +257,11 @@ export function updateStudentParts(
       putBox(parts.torso, n, 0, 1.05, 0, 0.36, 0.52, 0.22);
       putHead(headY, 0);
       if (s.handRaised) {
-        putSegment(parts.arms, armIdx++, 0.21, 1.26, 0, 0.06, headY - 0.06, -0.17, 0.078);
-        putSegment(parts.arms, armIdx++, -0.21, 1.26, 0, -0.23, 0.74, 0, 0.078);
+        putArm(0.21, 1.26, 0, 0.06, headY - 0.06, -0.17);
+        putArm(-0.21, 1.26, 0, -0.23, 0.74, 0);
       } else {
-        putSegment(parts.arms, armIdx++, 0.21, 1.26, 0, 0.23, 0.74, 0, 0.078);
-        putSegment(parts.arms, armIdx++, -0.21, 1.26, 0, -0.23, 0.74, 0, 0.078);
+        putArm(0.21, 1.26, 0, 0.23, 0.74, 0);
+        putArm(-0.21, 1.26, 0, -0.23, 0.74, 0);
       }
       putSegment(parts.legs, legIdx++, 0.09, 0.79, 0, 0.09, 0.42, 0, 0.12);
       putSegment(parts.legs, legIdx++, 0.09, 0.42, 0, 0.09, 0.06, 0, 0.11);
@@ -267,6 +278,7 @@ export function updateStudentParts(
     for (let k = n * 4; k < n * 4 + 4; k++) parts.legs.setColorAt(k, color.setHex(PANTS));
     for (let k = n * 2; k < n * 2 + 2; k++) parts.shoes.setColorAt(k, color.setHex(SHOE));
     for (let k = n * 2; k < n * 2 + 2; k++) parts.eyes.setColorAt(k, color.setHex(EYE));
+    for (let k = n * 2; k < n * 2 + 2; k++) parts.hands.setColorAt(k, color.setHex(skin));
     n++;
   }
 
@@ -277,7 +289,8 @@ export function updateStudentParts(
   parts.legs.count = n * 4;
   parts.shoes.count = n * 2;
   parts.eyes.count = n * 2;
-  for (const m of [parts.torso, parts.head, parts.hair, parts.arms, parts.legs, parts.shoes, parts.eyes]) {
+  parts.hands.count = n * 2;
+  for (const m of [parts.torso, parts.head, parts.hair, parts.arms, parts.legs, parts.shoes, parts.eyes, parts.hands]) {
     m.instanceMatrix.needsUpdate = true;
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
   }
