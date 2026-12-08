@@ -66,6 +66,8 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): void 
 
   for (const mesh of [tops, legs, panels, books]) {
     mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     scene.add(mesh);
   }
 }

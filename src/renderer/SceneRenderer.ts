@@ -134,7 +134,11 @@ export class SceneRenderer {
   constructor(canvas: HTMLCanvasElement, colliders: readonly ColliderBox[], desks: readonly DeskDef[]) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.scene.background = new THREE.Color(0x20242c);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.scene.background = new THREE.Color(0x9cc4e4);
 
     // near = 0.06：贴墙/趴桌时避免近裁剪面穿入模型
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.06, 60);
@@ -148,12 +152,29 @@ export class SceneRenderer {
     this.cctvBlitScene.add(new THREE.Mesh(cctvQuadGeo, this.cctvBlitMaterial));
     this.disposables.push(this.cctvTarget, cctvQuadGeo, this.cctvBlitMaterial);
 
-    this.scene.add(new THREE.AmbientLight(0xffffff, 1.1));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(4, 8, 3);
-    this.scene.add(sun);
+    // 天空 / 地面半球光：室内漫反射的底色。
+    this.scene.add(new THREE.HemisphereLight(0xfff6e8, 0x9a8f80, 1.0));
+    // 太阳从外墙窗户方向斜射进来：桌椅和人会在地板上投下软阴影。
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
+    sun.position.set(15, 12, 5.5);
+    sun.target.position.set(5, 0, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -9;
+    sun.shadow.camera.right = 9;
+    sun.shadow.camera.top = 9;
+    sun.shadow.camera.bottom = -9;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 40;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+    this.scene.add(sun, sun.target);
+    // 天花板灯的补光：让背光面不至于死黑。
+    const fill = new THREE.PointLight(0xfff3e0, 30, 18, 1.8);
+    fill.position.set(5.1, 2.7, 6);
+    this.scene.add(fill);
 
-    buildClassroom(this.scene, colliders);
+    this.disposables.push({ dispose: buildClassroom(this.scene, colliders) });
     buildDesks(this.scene, desks);
 
     this.teacherArm = this.buildTeacher();
@@ -171,6 +192,8 @@ export class SceneRenderer {
     for (const m of [this.bodies, this.heads, this.hands]) {
       m.count = 0;
       m.frustumCulled = false; // 实例位置每帧都变，包围球不维护
+      m.castShadow = true;
+      m.receiveShadow = true;
       this.scene.add(m);
     }
 
