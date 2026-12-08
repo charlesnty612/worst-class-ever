@@ -36,6 +36,11 @@ describe('标定：老师模式目标分独立于学生模式', () => {
     const perfectTeacherWins = perfect.filter((r) => r.winner === 'teacher').length;
     expect(perfectTeacherWins).toBeGreaterThanOrEqual(5);
 
+    // 2026-12-08 验收补强：标题声称「双方都有胜场」，此前完美替身组只守卫老师胜场 >= 5，
+    // 完美替身 8:0 全胜（学生零胜场）也会绿。补上学生侧下界，让标题有断言看守。
+    const perfectStudentWins = perfect.filter((r) => r.winner === 'prankster').length;
+    expect(perfectStudentWins, '完美替身把学生压成零胜场，平衡已崩').toBeGreaterThan(0);
+
     // 带 0.4~0.8s 反应、瞄准噪声与偶尔误抓的替身必须能打出两种结局。
     const humanStudentWins = human.filter((r) => r.winner === 'prankster').length;
     expect(humanStudentWins).toBeGreaterThan(0);

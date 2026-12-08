@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## v0.5.1 — Slice 3b 验收补强：DoD 扩样 + 断言补强 + 开溜窗口缺陷登记（2026-12-08）
+
+### 计划变更
+- 新增 D31：玩家老师「只写完一段 4s 板书」时开溜在数学上不可能（进度封顶 0.754），
+  本轮不改玩法数值，登记为待裁决。
+
+### 新增
+- `tests/escape_window.test.ts`（2 项）：连续板书 7s 时 AI 罚站学生能开溜（链路守卫）；
+  只写满一段 4s 板书时开溜进度封顶 <1（当前设计事实，改板书时长或读条会触发它变红）。
+- DoD 样本 8 → 32 局（11~42 号种子），与标定组 1~8 保持错开。
+- 补断言：DoD 胜负边界（学生胜场 8~24）；`calibrate-teacher` 完美替身学生胜场 >0。
+
+### 实测
+- 32 局 DoD：学生 21 胜 / 老师 11 胜，平均 198s，背身作案 636/1876（33.9%），
+  `rescues=18`、`escapes=0`、`stuckTotal=0`、`cameraSmokes<=4` 全部成立。
+- 学生模式零回归：在 Slice 2 原始提交 `81d96e0` 上跑 `matchsim`，
+  与当前分支逐项一致（`switches=54 / rescues=38 / items=118 / smokes=42` 与三档标定区间）。
+- 突变验证：`escapeRequiresBoardSec` 1→0 ⇒ `escape_window.test.ts` 红；恢复后复绿。
+- 全量 15 文件 126 项全绿；`npm run build` 通过。
+
+### 已知问题（未修，待裁决）
+- D31 根因：`escapeRequiresBoardSec=1` + `BOARD_DUTY.writeSec=4` + `escapeHoldSec=4` 叠加，
+  开溜窗口只剩 3s < 读条 4s。D28 的意图是「不再必然放走」，实际效果是「必然放不走」。
+  修法（放宽 `writeSec` 或缩短 `escapeHoldSec`）会动老师模式 3000 分标定与学生模式零回归基线。
+
 ## v0.5.0 — Slice 3b（老师模式收尾：平衡 + HUD/CCTV + 双阵营验收）（2026-12-08）
 
 ### 计划变更
