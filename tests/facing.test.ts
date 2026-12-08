@@ -47,12 +47,12 @@ describe('开局朝向：学生面向黑板与讲台', () => {
   it('IDLE_INPUT 与引擎初始学生朝向都面向黑板', () => {
     const engine = new GameEngine({ teacherAI: false });
     expect(IDLE_INPUT.yaw).toBe(SEAT_FACING_YAW);
-    expect(engine.student.rotationY).toBe(SEAT_FACING_YAW);
+    expect(engine.activeStudent.rotationY).toBe(SEAT_FACING_YAW);
   });
 
   it('开局时讲台（老师）就在学生前方视野内', () => {
     const engine = new GameEngine({ teacherAI: false });
-    const s = engine.student;
+    const s = engine.activeStudent;
     const t = engine.teacher;
     const dx = t.position.x - s.position.x;
     const dz = t.position.z - s.position.z;
@@ -79,6 +79,6 @@ describe('老师朝向没有被误改', () => {
   it('老师开局面向全班（+z），与学生朝向相反', () => {
     const engine = new GameEngine({ teacherAI: false });
     expect(forwardZ(engine.teacher.rotationY)).toBeGreaterThan(0);
-    expect(engine.teacher.rotationY).not.toBe(engine.student.rotationY);
+    expect(engine.teacher.rotationY).not.toBe(engine.activeStudent.rotationY);
   });
 });

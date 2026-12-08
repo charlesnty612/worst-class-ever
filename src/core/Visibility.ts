@@ -27,7 +27,14 @@ export function buildVisibilityTarget(s: StudentEntity): VisibilityTarget {
         samples: [
           {
             part: 'head',
-            point: at(s.isPeeking ? HEIGHTS.crawlingTop + HEIGHTS.peekOffset : HEIGHTS.crawlingTop),
+            // 桌底偷玩手机时低头：头顶从 0.50m 降到 0.45m，是可观察的几何事实
+            point: at(
+              s.isPeeking
+                ? HEIGHTS.crawlingTop + HEIGHTS.peekOffset
+                : s.headLowered
+                  ? STUDENT.headLoweredY
+                  : HEIGHTS.crawlingTop,
+            ),
           },
           { part: 'body', point: at(HEIGHTS.crawlingEye) },
         ],

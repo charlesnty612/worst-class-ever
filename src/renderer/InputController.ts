@@ -3,6 +3,8 @@ import type { InputSnapshot } from '../core/GameEngine';
 
 const SENSITIVITY = 0.0022;
 const PITCH_LIMIT = 1.45;
+/** Tab 切人防抖（方案 §8：浏览器默认 Tab 跳焦点，playing 阶段全局 preventDefault + 400ms 冷却） */
+const SWITCH_DEBOUNCE_MS = 400;
 const HANDLED_KEYS = new Set([
   'KeyW',
   'KeyA',
@@ -14,7 +16,12 @@ const HANDLED_KEYS = new Set([
   'KeyE',
   'Space',
   'Tab',
+  'Digit1',
+  'Digit2',
+  'Digit3',
 ]);
+
+const ITEM_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2 };
 
 /**
  * 键鼠输入 + PointerLock 管理。
@@ -33,6 +40,9 @@ export class InputController {
   private readonly keys = new Set<string>();
   private pendingCrawl = false;
   private pendingSit = false;
+  private pendingSwitch = false;
+  private pendingItem = -1;
+  private lastSwitchAt = -Infinity;
   private rightMouse = false;
   private expectingProgrammaticExit = false;
   private skipNextMove = false;
@@ -70,6 +80,12 @@ export class InputController {
     this.clearHeld();
   }
 
+  /** 切人 / 被救回后把视角对齐到新角色。 */
+  resetView(yaw: number): void {
+    this.yaw = yaw;
+    this.pitch = 0;
+  }
+
   requestLock(): void {
     const result = this.canvas.requestPointerLock() as unknown;
     if (result instanceof Promise) {
@@ -87,7 +103,7 @@ export class InputController {
   }
 
   /**
-   * 取一帧输入。C / F 是边沿输入：取走后清零。
+   * 取一帧输入。C / F / Tab / 道具键是边沿输入：取走后清零。
    * 若这一帧引擎没有推进任何 tick，GameEngine 会把边沿输入暂存到下一帧。
    */
   snapshot(): InputSnapshot {
@@ -103,9 +119,13 @@ export class InputController {
       pretend: k.has('Space'),
       toggleCrawl: this.pendingCrawl,
       toggleSit: this.pendingSit,
+      switchNext: this.pendingSwitch,
+      useItem: this.pendingItem,
     };
     this.pendingCrawl = false;
     this.pendingSit = false;
+    this.pendingSwitch = false;
+    this.pendingItem = -1;
     return snap;
   }
 
@@ -126,6 +146,8 @@ export class InputController {
     this.rightMouse = false;
     this.pendingCrawl = false;
     this.pendingSit = false;
+    this.pendingSwitch = false;
+    this.pendingItem = -1;
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -139,6 +161,15 @@ export class InputController {
     this.keys.add(e.code);
     if (e.code === 'KeyC') this.pendingCrawl = true;
     if (e.code === 'KeyF') this.pendingSit = true;
+    if (e.code === 'Tab') {
+      const now = performance.now();
+      if (now - this.lastSwitchAt >= SWITCH_DEBOUNCE_MS) {
+        this.lastSwitchAt = now;
+        this.pendingSwitch = true;
+      }
+    }
+    const slot = ITEM_KEYS[e.code];
+    if (slot !== undefined) this.pendingItem = slot;
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {

@@ -1,7 +1,6 @@
 import { HEIGHTS, floorHeightAt } from '../data/maps';
 import {
   CHALK,
-  DETENTION,
   HEARING,
   PACING,
   STAMINA,
@@ -14,7 +13,7 @@ import { isPointVisible } from '../core/Physics3D';
 import { PacingDirector } from '../core/PacingDirector';
 import { buildVisibilityTarget, distanceFactor } from '../core/Visibility';
 import type { World } from '../core/World';
-import type { SoundEvent, TeacherEntity, Vec3 } from '../types/game';
+import type { SoundEvent, StudentEntity, TeacherEntity, Vec3 } from '../types/game';
 
 /** 巡逻回路（全部是站立可走点）。 */
 const PATROL_LOOP: readonly Vec3[] = [
@@ -55,6 +54,9 @@ type AiState = TeacherEntity['aiState'];
  *
  * 感知公平性：只读学生位置、姿态与采样点几何（buildVisibilityTarget），
  * 以及 SoundBus 事件。**不读** activeTaskId / isPlayer。
+ *
+ * Slice 2 起感知**全体学生**：每个学生独立累积怀疑度，
+ * 追捕时锁定怀疑度最高的那一个（teacher.targetId）。
  */
 export class TeacherAI {
   private readonly pacing: PacingDirector;
@@ -70,6 +72,7 @@ export class TeacherAI {
   private lookTimer = 0;
   private feintCounted = false;
   private feintLookTimer = 0;
+  private pendingChaseId: string | null = null;
 
   /** 统计口径（标定与回马枪公平性单测用）。 */
   readonly stats = { boardStarts: 0, feintPlanned: 0, feintFired: 0 };
@@ -85,7 +88,7 @@ export class TeacherAI {
     this.stateDuration = SCAN_SECONDS;
   }
 
-  /** 强制进入某状态（Slice 1 的无头仿真与测试用）。 */
+  /** 强制进入某状态（无头仿真与测试用）。 */
   forceState(next: AiState): void {
     this.setState(next);
   }
@@ -102,6 +105,7 @@ export class TeacherAI {
     this.path = [];
     this.pathIdx = 0;
     this.pathGoalKey = '';
+    if (next !== 'chase' && next !== 'escort') t.targetId = null;
     this.world.pushEvent({ type: 'teacher_state', state: next, time: this.world.time });
 
     if (next === 'write_board') {
@@ -118,11 +122,20 @@ export class TeacherAI {
     }
   }
 
+  private target(): StudentEntity | null {
+    const id = this.world.teacher.targetId;
+    return id ? this.world.findStudent(id) : null;
+  }
+
   update(dt: number): void {
     const t = this.world.teacher;
     t.stateTime += dt;
     t.chalkCooldown = Math.max(0, t.chalkCooldown - dt);
+    t.blindTimer = Math.max(0, t.blindTimer - dt);
     this.pacing.tick(dt, t.aiState === 'write_board' && t.isWritingBoard);
+
+    // 被闪光弹致盲：原地不动，什么都看不见
+    if (t.blindTimer > 0) return;
 
     switch (t.aiState) {
       case 'write_board':
@@ -152,89 +165,98 @@ export class TeacherAI {
     }
   }
 
-  /** 10Hz 感知：累积/衰减怀疑度，并触发死亡凝视与追捕。 */
+  /** 10Hz 感知：对每个学生独立累积/衰减怀疑度，并触发死亡凝视与追捕。 */
   perceive(dt: number): void {
-    const s = this.world.student;
     const t = this.world.teacher;
+    if (t.blindTimer > 0) return;
 
-    if (s.posture === 'detention' || s.posture === 'escort' || s.posture === 'expelled' || s.posture === 'stunned') {
-      s.suspicionLevel = Math.max(0, s.suspicionLevel - SUSPICION.decayPerSec * dt);
-      this.chaseReaction = -1;
-      return;
-    }
+    let worst: StudentEntity | null = null;
+    let worstLevel = 0;
+    let stareTarget: StudentEntity | null = null;
 
-    const target = buildVisibilityTarget(s);
-    const eye = this.eye();
-    const dist = Math.hypot(s.position.x - t.position.x, s.position.z - t.position.z);
-    const df = distanceFactor(dist);
+    for (const s of this.world.students) {
+      if (s.posture === 'detention' || s.posture === 'escort' || s.posture === 'expelled' || s.posture === 'stunned') {
+        s.suspicionLevel = Math.max(0, s.suspicionLevel - SUSPICION.decayPerSec * dt);
+        continue;
+      }
 
-    let rate = 0;
-    if (target.posture === 'seated') {
-      // 端坐时看见头不算异常；手放桌面（0.85m）从侧面/背后看得见也是正常上课姿势。
-      // 只有**手抬到嘴边**（>0.95m）且被看见才算异常——这是可观察的几何事实，不是读取作案状态。
-      const hand = target.samples.find((x) => x.part === 'hand');
-      const handRaised = hand !== undefined && hand.point.y - s.position.y > STUDENT.handRaisedY - 0.05;
-      if (hand && handRaised && df > 0 && this.inCone(hand.point)) {
-        if (isPointVisible(eye, hand.point, this.cfg.visionRange, this.world.colliders)) {
-          rate = SUSPICION.seatedHandPerSec * df * (s.isPretendingNote ? 0.5 : 1);
+      const target = buildVisibilityTarget(s);
+      const eye = this.eye();
+      const dist = Math.hypot(s.position.x - t.position.x, s.position.z - t.position.z);
+      const df = distanceFactor(dist);
+
+      let rate = 0;
+      if (target.posture === 'seated') {
+        // 端坐时看见头不算异常；手放桌面（0.85m）从侧面/背后看得见也是正常上课姿势。
+        // 只有**手抬到嘴边**（>0.95m）且被看见才算异常——这是可观察的几何事实，不是读取作案状态。
+        //
+        // 性能：手没抬起来时 rate 必然为 0（无论射线结果如何），
+        // 所以 24 名 NPC 与所有未作案的端坐学生直接跳过射线。
+        // 只跳射线、判定照常走：怀疑度衰减、worst / stareTarget 统计都不能少，
+        // 否则「刚停手但怀疑度仍 >60」的学生会凭空躲掉死亡凝视。
+        const hand = s.handRaised ? target.samples.find((x) => x.part === 'hand') : undefined;
+        const handRaised = hand !== undefined && hand.point.y - s.position.y > STUDENT.handRaisedY - 0.05;
+        if (hand && handRaised && df > 0 && this.inCone(hand.point)) {
+          if (isPointVisible(eye, hand.point, this.cfg.visionRange, this.world.colliders, this.world.smokes)) {
+            rate = SUSPICION.seatedHandPerSec * df * (s.isPretendingNote ? 0.5 : 1);
+          }
         }
+      } else if (target.samples.length > 0 && df > 0) {
+        let seen = 0;
+        for (const smp of target.samples) {
+          if (!this.inCone(smp.point)) continue;
+          if (isPointVisible(eye, smp.point, this.cfg.visionRange, this.world.colliders, this.world.smokes)) seen++;
+        }
+        const frac = seen / target.samples.length;
+        const base = target.posture === 'walking' ? SUSPICION.walkingPerSec : SUSPICION.crawlingPerSec;
+        rate = base * frac * df;
       }
-    } else if (target.samples.length > 0 && df > 0) {
-      let seen = 0;
-      for (const smp of target.samples) {
-        if (!this.inCone(smp.point)) continue;
-        if (isPointVisible(eye, smp.point, this.cfg.visionRange, this.world.colliders)) seen++;
+
+      if (rate > 0) s.suspicionLevel = Math.min(100, s.suspicionLevel + rate * dt);
+      else s.suspicionLevel = Math.max(0, s.suspicionLevel - SUSPICION.decayPerSec * dt);
+
+      if (s.suspicionLevel > worstLevel) {
+        worstLevel = s.suspicionLevel;
+        worst = s;
       }
-      const frac = seen / target.samples.length;
-      const base = target.posture === 'walking' ? SUSPICION.walkingPerSec : SUSPICION.crawlingPerSec;
-      rate = base * frac * df;
+      if (s.suspicionLevel >= SUSPICION.stareThreshold && !stareTarget) stareTarget = s;
     }
 
-    if (rate > 0) s.suspicionLevel = Math.min(100, s.suspicionLevel + rate * dt);
-    else s.suspicionLevel = Math.max(0, s.suspicionLevel - SUSPICION.decayPerSec * dt);
-
-    // 满格后按难度反应延迟进入追捕
-    if (s.suspicionLevel >= SUSPICION.chaseThreshold && t.aiState !== 'chase' && t.aiState !== 'escort') {
+    // 满格后按难度反应延迟进入追捕，锁定怀疑度最高者
+    if (worst && worstLevel >= SUSPICION.chaseThreshold && t.aiState !== 'chase' && t.aiState !== 'escort') {
       if (this.chaseReaction < 0) {
         this.chaseReaction = this.cfg.reactionDelaySec;
+        this.pendingChaseId = worst.id;
       } else {
         this.chaseReaction -= dt;
         if (this.chaseReaction <= 0) {
           this.chaseReaction = -1;
           this.lostSight = 0;
+          t.targetId = this.pendingChaseId;
           this.setState('chase');
+          t.targetId = this.pendingChaseId;
         }
       }
-    } else if (s.suspicionLevel < SUSPICION.chaseThreshold) {
+    } else if (!worst || worstLevel < SUSPICION.chaseThreshold) {
       this.chaseReaction = -1;
+      this.pendingChaseId = null;
     }
 
     // 死亡凝视：怀疑度过线就下讲台走近。
-    // 板书承诺期内不生效（方案 §4.1：「视觉发现异常」只从「讲台扫视」分出），
-    // 否则学生会永远拿不到板书窗口，板书节拍与回马枪都会退化成死代码。
+    // 板书承诺期内不生效（方案 §4.1：「视觉发现异常」只从「讲台扫视」分出）。
     if (
-      s.suspicionLevel >= SUSPICION.stareThreshold &&
+      stareTarget &&
       !this.boardCommitted() &&
       (t.aiState === 'scan' || t.aiState === 'patrol' || t.aiState === 'write_board')
     ) {
-      this.investigate(s.position);
+      this.investigate(stareTarget.position);
     }
-  }
-
-  /**
-   * 老师是否处在板书承诺期。
-   * 覆盖整个 write_board 状态（走向讲台 + 写），不只是「已站上讲台在写」——
-   * 实测：只挡书写阶段时，老师每 14s 进一次板书状态、同一 tick 就被咬碎声拽回，
-   * 240s 内 17 次板书合计只有 16s，承诺期等于不存在。
-   */
-  private boardCommitted(): boolean {
-    return this.world.teacher.aiState === 'write_board';
   }
 
   /** 听觉：消费 SoundBus 事件。 */
   hear(events: readonly SoundEvent[]): void {
     const t = this.world.teacher;
-    if (t.aiState === 'chase' || t.aiState === 'escort') return;
+    if (t.aiState === 'chase' || t.aiState === 'escort' || t.blindTimer > 0) return;
     for (const e of events) {
       if (e.sourceEntityId === t.id) continue;
       if (e.loudness < HEARING.ignoreBelow) continue;
@@ -267,15 +289,23 @@ export class TeacherAI {
     if (d < 1e-3) return true;
     const fx = -Math.sin(t.rotationY);
     const fz = -Math.cos(t.rotationY);
-    const cos = (dx * fx + dz * fz) / d;
-    return cos >= Math.cos((this.cfg.fovDeg * Math.PI) / 360);
+    return (dx * fx + dz * fz) / d >= Math.cos((this.cfg.fovDeg * Math.PI) / 360);
   }
 
-  private hasLineOfSight(): boolean {
-    const target = buildVisibilityTarget(this.world.student);
+  /**
+   * 老师是否处在板书承诺期。
+   * 覆盖整个 write_board 状态（走向讲台 + 写），不只是「已站上讲台在写」——
+   * 实测：只挡书写阶段时，老师每 14s 进一次板书状态、同一 tick 就被咬碎声拽回。
+   */
+  private boardCommitted(): boolean {
+    return this.world.teacher.aiState === 'write_board';
+  }
+
+  private hasLineOfSight(s: StudentEntity): boolean {
+    const target = buildVisibilityTarget(s);
     const eye = this.eye();
     return target.samples.some((smp) =>
-      isPointVisible(eye, smp.point, this.cfg.visionRange, this.world.colliders),
+      isPointVisible(eye, smp.point, this.cfg.visionRange, this.world.colliders, this.world.smokes),
     );
   }
 
@@ -293,14 +323,12 @@ export class TeacherAI {
 
     if (this.pacing.feintDue()) {
       // 回马枪：写 2 秒突然停笔回头看全班，看完结束本段板书、回讲台扫视
-      // （方案 §4.1 状态图：[写板书讲课] ──(回马枪，纯随机)──► [讲台扫视]）
       if (!this.feintCounted) {
         this.feintCounted = true;
         this.stats.feintFired++;
       }
       t.rotationY = Math.PI;
       t.isWritingBoard = false;
-      // feintTurnTimer > 0 表示「正在回马枪」：HUD 用它发停笔警示，开溜读条也据此清零
       this.feintLookTimer += dt;
       t.feintTurnTimer = Math.max(0, PACING.feintLookSec - this.feintLookTimer);
       if (this.feintLookTimer >= PACING.feintLookSec) {
@@ -349,8 +377,7 @@ export class TeacherAI {
     this.stateTimer += dt;
 
     if (remaining < INVESTIGATE_ARRIVE_DIST) {
-      // 到了现场必须**转身盯着可疑位置看**，不能立刻回讲台——
-      // 否则会出现「老师站在学生旁边却背对着他」的死局（实测到的缺陷）。
+      // 到了现场必须**转身盯着可疑位置看**，不能立刻回讲台
       t.rotationY = Math.atan2(-(goal.x - t.position.x), -(goal.z - t.position.z));
       this.lookTimer += dt;
       if (this.lookTimer >= INVESTIGATE_LOOK_SEC) {
@@ -369,10 +396,9 @@ export class TeacherAI {
   }
 
   private updateChase(dt: number): void {
-    const s = this.world.student;
     const t = this.world.teacher;
-
-    if (s.posture === 'detention' || s.posture === 'expelled' || s.posture === 'escort') {
+    const s = this.target();
+    if (!s || s.posture === 'detention' || s.posture === 'expelled' || s.posture === 'escort') {
       this.setState('scan');
       return;
     }
@@ -383,7 +409,7 @@ export class TeacherAI {
     }
 
     const dist = Math.hypot(s.position.x - t.position.x, s.position.z - t.position.z);
-    if (this.hasLineOfSight()) this.lostSight = 0;
+    if (this.hasLineOfSight(s)) this.lostSight = 0;
     else this.lostSight += dt;
     if (this.lostSight > 4) {
       s.suspicionLevel = 50;
@@ -394,10 +420,12 @@ export class TeacherAI {
     if (s.posture === 'stunned') {
       this.moveTo(s.position, TEACHER_MOVE.sprint, dt);
       t.stamina = Math.max(0, t.stamina - STAMINA.sprintPerSec * dt);
-      if (dist <= DETENTION.arrestRange) {
-        this.world.arrestStudent();
-        const after: string = s.posture;
-        this.setState(after === 'escort' ? 'escort' : 'scan');
+      if (dist <= DETENTION_ARREST_RANGE) {
+        this.world.arrestStudent(s);
+        t.targetId = s.id;
+        // 逮捕后姿态可能已变（escort）或直接退场，必须重新读，不能用窄化后的 'stunned'
+        const after = this.world.findStudent(s.id);
+        this.setState(after && after.posture === 'escort' ? 'escort' : 'scan');
       }
       return;
     }
@@ -409,12 +437,11 @@ export class TeacherAI {
     this.moveTo(s.position, speed, dt);
 
     if (t.chalkCooldown <= 0 && t.stamina >= STAMINA.chalkCost && dist <= CHALK.range * 0.85) {
-      this.throwChalk();
+      this.throwChalk(s);
     }
   }
 
-  private throwChalk(): void {
-    const s = this.world.student;
+  private throwChalk(s: StudentEntity): void {
     const t = this.world.teacher;
     const origin = { x: t.position.x, y: t.position.y + CHALK.handHeight, z: t.position.z };
     const targetY = s.posture === 'crawling' ? 0.3 : 1.0;
@@ -428,13 +455,13 @@ export class TeacherAI {
   }
 
   private updateEscort(dt: number): void {
-    const s = this.world.student;
     const t = this.world.teacher;
-    if (s.posture !== 'escort') {
+    const s = this.target();
+    if (!s || s.posture !== 'escort') {
       this.setState('scan');
       return;
     }
-    const zone = DETENTION.zones[(s.caughtCount - 1) % DETENTION.zones.length];
+    const zone = this.world.detentionZoneOf(s);
     const remaining = this.moveTo({ x: zone.x, y: 0, z: zone.z }, TEACHER_MOVE.walk, dt);
 
     // 学生被押在身后 0.6m
@@ -443,7 +470,7 @@ export class TeacherAI {
     s.position.y = floorHeightAt(s.position.x, s.position.z);
 
     if (remaining < 0.2) {
-      this.world.completeEscort();
+      this.world.completeEscort(s);
       this.setState('scan');
     }
   }
@@ -481,3 +508,6 @@ export class TeacherAI {
     return Math.hypot(goal.x - t.position.x, goal.z - t.position.z);
   }
 }
+
+/** 逮捕距离（与 DETENTION.arrestRange 同值；抽成模块常量避免 import 循环）。 */
+const DETENTION_ARREST_RANGE = 1.2;

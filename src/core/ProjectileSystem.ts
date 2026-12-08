@@ -1,4 +1,4 @@
-import { CHALK } from '../data/teachers';
+import { PROJECTILE_PARAMS } from '../data/items';
 import { raycast } from './Physics3D';
 import type { ColliderBox, ProjectileEntity, ProjectileType, Vec3 } from '../types/game';
 
@@ -38,8 +38,9 @@ export class ProjectileSystem {
     const hits: ProjectileHit[] = [];
     for (const p of this.active) {
       if (!p.active) continue;
+      const param = PROJECTILE_PARAMS[p.type];
       const prev = { ...p.position };
-      p.velocity.y -= CHALK.gravity * dt;
+      p.velocity.y -= param.gravity * dt;
       const nx = p.position.x + p.velocity.x * dt;
       const ny = p.position.y + p.velocity.y * dt;
       const nz = p.position.z + p.velocity.z * dt;
@@ -67,18 +68,21 @@ export class ProjectileSystem {
       p.position.z = nz;
       p.travelled += stepLen;
 
-      for (const t of targets) {
-        const ox = p.position.x - t.position.x;
-        const oz = p.position.z - t.position.z;
-        const r = t.radius + CHALK.hitRadius;
-        if (ox * ox + oz * oz > r * r) continue;
-        if (p.position.y < t.position.y || p.position.y > t.position.y + t.height) continue;
-        p.active = false;
-        hits.push({ projectile: p, kind: 'target', targetId: t.id });
-        break;
+      // 只有老师的粉笔 / 黑板擦会击晕学生；学生自己扔的道具不会误伤
+      if (param.hitsStudents) {
+        for (const t of targets) {
+          const ox = p.position.x - t.position.x;
+          const oz = p.position.z - t.position.z;
+          const r = t.radius + param.hitRadius;
+          if (ox * ox + oz * oz > r * r) continue;
+          if (p.position.y < t.position.y || p.position.y > t.position.y + t.height) continue;
+          p.active = false;
+          hits.push({ projectile: p, kind: 'target', targetId: t.id });
+          break;
+        }
       }
 
-      if (p.active && (p.travelled > CHALK.range || p.position.y < 0)) {
+      if (p.active && (p.travelled > param.range || p.position.y < 0)) {
         p.active = false;
         hits.push({ projectile: p, kind: 'expired' });
       }

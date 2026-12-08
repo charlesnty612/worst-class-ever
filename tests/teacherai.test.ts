@@ -3,6 +3,7 @@ import { GameEngine, IDLE_INPUT } from '../src/core/GameEngine';
 import { isEscapeWindowOpen } from '../src/core/DetentionSystem';
 import { buildVisibilityTarget } from '../src/core/Visibility';
 import { HEARING, PACING, TEACHERS } from '../src/data/teachers';
+import { SOLO_CONFIG } from '../src/core/headless';
 import type { StudentEntity } from '../src/types/game';
 
 /** 推进到老师真正站上讲台开始写板书。 */
@@ -15,24 +16,24 @@ function stepUntilWriting(engine: GameEngine, maxTicks = 600): void {
 
 describe('板书承诺期（方案 §4.1 状态图）', () => {
   it('普通声波（咬碎声 loudness 60）打不断板书', () => {
-    const engine = new GameEngine({ seed: 1 });
+    const engine = new GameEngine({ ...SOLO_CONFIG, seed: 1 });
     engine.teacherAI!.forceState('write_board');
     stepUntilWriting(engine);
     expect(engine.teacher.aiState).toBe('write_board');
 
-    engine.sound.emit(engine.student.id, engine.student.position, 5.5, 60, 'snack', engine.time);
+    engine.sound.emit(engine.activeStudent.id, engine.activeStudent.position, 5.5, 60, 'snack', engine.time);
     engine.step(IDLE_INPUT);
     expect(engine.teacher.aiState).toBe('write_board');
   });
 
   it('高分贝声源（开溜声 loudness 70）能打断板书', () => {
-    const engine = new GameEngine({ seed: 1 });
+    const engine = new GameEngine({ ...SOLO_CONFIG, seed: 1 });
     engine.teacherAI!.forceState('write_board');
     stepUntilWriting(engine);
 
     engine.sound.emit(
-      engine.student.id,
-      engine.student.position,
+      engine.activeStudent.id,
+      engine.activeStudent.position,
       6,
       HEARING.boardInterruptLoudness,
       'detention_escape',
@@ -43,19 +44,19 @@ describe('板书承诺期（方案 §4.1 状态图）', () => {
   });
 
   it('死亡凝视（怀疑度 ≥60）打不断板书——方案里「视觉发现异常」只从讲台扫视分出', () => {
-    const engine = new GameEngine({ seed: 1 });
+    const engine = new GameEngine({ ...SOLO_CONFIG, seed: 1 });
     engine.teacherAI!.forceState('write_board');
     stepUntilWriting(engine);
 
     for (let i = 0; i < 20; i++) {
-      engine.student.suspicionLevel = 80;
+      engine.activeStudent.suspicionLevel = 80;
       engine.step(IDLE_INPUT);
     }
     expect(engine.teacher.aiState).toBe('write_board');
   });
 
   it('怀疑度满格仍可打断板书进入追捕（板书不是免死金牌）', () => {
-    const engine = new GameEngine({ seed: 1 });
+    const engine = new GameEngine({ ...SOLO_CONFIG, seed: 1 });
     const ai = engine.teacherAI!;
     ai.forceState('write_board');
     stepUntilWriting(engine);
@@ -66,11 +67,11 @@ describe('板书承诺期（方案 §4.1 状态图）', () => {
     engine.teacher.rotationY = Math.PI;
     engine.teacher.isWritingBoard = false;
     engine.teacher.feintTurnTimer = 1;
-    engine.student.posture = 'walking';
+    engine.activeStudent.posture = 'walking';
 
     let sawChase = false;
     for (let i = 0; i < 60; i++) {
-      engine.student.suspicionLevel = 100;
+      engine.activeStudent.suspicionLevel = 100;
       ai.perceive(0.1);
       if (engine.teacher.aiState === 'chase') sawChase = true;
     }
@@ -78,10 +79,10 @@ describe('板书承诺期（方案 §4.1 状态图）', () => {
   });
 
   it('低响度声波（<30）一律忽略', () => {
-    const engine = new GameEngine({ seed: 1 });
+    const engine = new GameEngine({ ...SOLO_CONFIG, seed: 1 });
     engine.teacherAI!.forceState('scan');
     engine.step(IDLE_INPUT);
-    engine.sound.emit(engine.student.id, engine.student.position, 5.5, HEARING.ignoreBelow - 1, 'snack', engine.time);
+    engine.sound.emit(engine.activeStudent.id, engine.activeStudent.position, 5.5, HEARING.ignoreBelow - 1, 'snack', engine.time);
     engine.step(IDLE_INPUT);
     expect(engine.teacher.aiState).toBe('scan');
   });
@@ -92,7 +93,7 @@ describe('回马枪', () => {
     // 找一个首段板书就抽到回马枪的种子
     let engine: GameEngine | null = null;
     for (let seed = 1; seed <= 50 && !engine; seed++) {
-      const e = new GameEngine({ seed });
+      const e = new GameEngine({ ...SOLO_CONFIG, seed });
       e.teacherAI!.forceState('write_board');
       if (e.teacherAI!.stats.feintPlanned === 1) engine = e;
     }
@@ -133,12 +134,12 @@ describe('回马枪', () => {
     };
     // 两个极端：学生全程一动不动 vs 全程在吃。回马枪比例都应落在难度档概率附近。
     const idle = rate((seed) => {
-      const e = new GameEngine({ seed });
+      const e = new GameEngine({ ...SOLO_CONFIG, seed });
       while (e.match.phase === 'playing' && e.time < 240) e.step(IDLE_INPUT);
       return { planned: e.teacherAI!.stats.feintPlanned, starts: e.teacherAI!.stats.boardStarts };
     });
     const eating = rate((seed) => {
-      const e = new GameEngine({ seed });
+      const e = new GameEngine({ ...SOLO_CONFIG, seed });
       while (e.match.phase === 'playing' && e.time < 240) e.step({ ...IDLE_INPUT, interact: true });
       return { planned: e.teacherAI!.stats.feintPlanned, starts: e.teacherAI!.stats.boardStarts };
     });
@@ -153,7 +154,7 @@ describe('回马枪', () => {
 
 describe('开溜窗口（方案 §3.2-4）', () => {
   it('条件是「处于 write_board 状态持续 ≥1s」，走回讲台的路上也算窗口', () => {
-    const engine = new GameEngine({ seed: 1 });
+    const engine = new GameEngine({ ...SOLO_CONFIG, seed: 1 });
     const t = engine.teacher;
 
     t.aiState = 'write_board';
@@ -195,7 +196,9 @@ describe('感知白名单（方案 §3.3.3）', () => {
       taskProgress: 50,
       lastPrankEndTime: 0,
       suspicionLevel: 90,
-      inventory: [],
+      inventory: {},
+      headLowered: false,
+      npcPose: 'writing',
       stunTimer: 0,
       caughtCount: 0,
       detentionTimer: 0,

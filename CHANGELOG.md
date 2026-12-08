@@ -1,5 +1,61 @@
 # CHANGELOG
 
+## v0.5.0 — Slice 2（人群 + 灵魂切人 + 道具）（2026-12-08）
+
+### 计划变更
+- 新增 D17（4 人局目标分 6500，方案 D3 的 3900 废弃）、D18（拍肩解救读条 1s / 距离 1.3m）、
+  D19（AI 队友的反应延迟 / 失手 / 作案后装乖 / 角色承诺）、D20（罚站位占用表）、D21（道具不误伤学生）。
+- 新增 §13 Slice 2 实测结论。
+- 方案 §7 写的「v0.5 四件道具」本轮只交付 3 件：第 4 件是老师阵营的**教室监控探头**，随 Slice 3 做。
+
+### 新增
+- `src/types/game.ts`：`NpcPose`、`ItemId`、`headLowered`、`inventory`、`npcPose`、`TeacherEntity.targetId`、
+  `MatchState.wipeAllTimer`；`EngineEvent` 各事件补 `studentId`，新增 `rescue` / `switch_student` / `switch_denied` /
+  `item_used` / `item_empty` / `smoke` / `teacher_blind`。
+- `src/data/items.ts`：三件学生道具 + 抛射物参数（含 `hitsStudents` / `areaDamage`）。
+- `src/data/tasks.ts`：第二任务「桌底偷玩手机」（6s / +160 / 匍匐姿态 / 低头）。
+- `src/data/teachers.ts`：`RESCUE`、`MISJUDGE`、`BOARD_DUTY`、`CCTV`、`PRANKSTER_AI`（含反应延迟 / 失手 / 装乖 / 角色承诺）。
+- `src/core/World.ts`：多学生接口（`students` / `pranksters` / `activeStudent` / `smokes` / `seats` / `match`）。
+- `src/core/ItemSystem.ts`、`src/ai/NpcAI.ts`、`src/ai/PranksterAI.ts`（新）。
+- `src/core/GameEngine.ts` 重写为多学生版：Tab 切人、救回后控制权自动切回、全军覆没、道具落地效果、
+  罚站位分配、玩家退场后自动接管、座位占用（NPC 的座位坐不了）。
+- `src/core/headless.ts` 重写：团队策略 + `rescuerPolicy`（Tab + 拍肩）+ `sloppyPolicy`（不谨慎玩家）+
+  `SOLO_CONFIG` / `TEAM_CONFIG` + 姿态 / AI 模式时间分布探针 + 卡死现场日志。
+- 渲染：28 名学生用 InstancedMesh（身体 / 头 / 手共 3 次 draw call）、按类型着色的抛射物、半透明烟团。
+- HUD 换正式实现：Tailwind 4 + Zustand 5（`src/store/hud.ts`），新增队友列表、道具槽、罚站 / 开溜 / 救援读条。
+- 输入：`Tab` 切人（400ms 防抖）+ `1` / `2` / `3` 道具键。
+- 新增 `tests/slice2.test.ts`（14 项）。
+
+### 测试
+- 全量 **87 项**无头测试绿（9 个文件），`npm run build`（`tsc --noEmit && vite build`）通过。
+- 突变验证：救回后切回、闪光弹致盲、桌底爬出三处改回缺陷版，对应测试全部变红。
+
+### 修掉的缺陷（均由实测发现）
+- **AI 队友逃进桌底后永远出不来**：`seat` 模式匍匐时只请求「起身」，而桌底 `canStandUp` 必然失败。
+  seed 3 三个队友匍匐 230s，团队 240s 只打 4000 分。修法：先爬到座位后方过道再起身。
+  （靠「姿态 / 模式时间分布」探针定位；最初的卡死判据漏掉了 `seat` 模式。）
+- **AI 队友在座位与罚站区之间反复横跳**：玩家走近时「谁更近」每 tick 翻转。修法：角色承诺。
+- **3 名 AI 队友太强，玩家躺平也能赢**（队友自己就能打 7520~9920）。修法：作案后装乖 5s。
+- **AI 队友零破绽 ⇒ 抓捕链路在仿真里走不到**（240s 抓捕 0 次）。修法：反应延迟 + 失手模型。
+- **`PranksterAI` 绕过 `ItemSystem` 构造函数**：改为正式持有实例。
+- **端坐且手没抬起时白跑射线**：只跳射线、判定照常走。
+
+### 实测结论
+- 目标分标定（8 种子 × 240s 上限，4 人局）：躺平 4800~5640 / 谨慎 6240~7880 / 不谨慎 9360~10680 / 莽夫 880~1760 ⇒ 定 **6500**。
+- 卡死回归门：4 策略 × 8 种子共 32 局，`stuckTotal` 全为 0。
+- 救人链路：8 局合计 25 次 Tab 切人、16 次拍肩解救。
+- 浏览器实测（后台桌面前台 Chrome，独立 profile）：渲染正常；`Tab` 切人、`1` / `2` 道具键生效；
+  顺带观察到 AI 托管的角色罚站后开溜成功（−80 分）。
+
+### 已知未验证 / 后续 TODO
+- **老师对「只在背身时作案」的策略几乎没有牙齿**：不谨慎玩家 8 局合计只有 4 次抓捕。
+  根因是回马枪单次最多把怀疑度推到约 72 且按 12/s 衰减，攒不到 100。本轮**没有改方案常量**
+  （改了会推翻已提交的 Slice 1 标定），留到 v0.5 真人试玩后与 `feintProb` / `SUSPICION` 一起调。
+- 拍肩解救、罚站 UI、全军覆没、结算页在真实浏览器里的表现：只有单测 + 无头仿真证据，没有截图。
+- 按住类输入与 PointerLock 鼠标转视角：驱动能力限制，与 Slice 1 相同。
+- 仿真里的玩家策略对老师朝向的判断是完美的，上表是上限参考，不是真人胜率。
+- Slice 3：老师模式（玩家老师 + 板书硬约束 + CCTV + 误抓 NPC）。
+
 ## v0.5.0 — 修正：开局朝向面向黑板与老师（2026-12-08）
 
 ### 修正

@@ -100,4 +100,70 @@ export const STUDENT = {
   handIdleY: 0.85,
   handRaisedY: 1.0,
   sitRange: 0.8,
+  /** 桌底偷玩手机时头的高度（低于桌面 0.75m） */
+  headLoweredY: 0.45,
+} as const;
+
+/** 拍肩解救（方案 §3.2 方式 1）。方案未给读条时长，这里取 1s，避免路过即秒救。 */
+export const RESCUE = {
+  range: 1.3,
+  holdSec: 1,
+} as const;
+
+/** 误抓普通 NPC 的代价（方案 §3.3.4）。 */
+export const MISJUDGE = {
+  staminaCost: 45,
+  stunSec: 1.5,
+} as const;
+
+/** 玩家老师的板书硬约束（方案 §3.1）。 */
+export const BOARD_DUTY = {
+  /** 每 35s 内必须回讲台写一段板书 */
+  maxSec: 35,
+  writeSec: 4,
+  /** 超时扣体力 */
+  penalty: 25,
+} as const;
+
+/** 教室监控探头（方案 §3.3.4）。 */
+export const CCTV = {
+  fovDeg: 70,
+  range: 12,
+  width: 256,
+  height: 144,
+  fps: 8,
+} as const;
+
+/** AI 捣蛋队友的反侦察参数（方案 §4.2）。 */
+export const PRANKSTER_AI = {
+  /** 被书堆遮挡 / 老师背身超过该秒数才下手 */
+  safeWindowSec: 1,
+  /** 老师走近这个距离内一律停手装乖 */
+  nervousDist: 2.5,
+  /** 停手后微破绽动画持续秒数（表现层） */
+  tellSec: 1.5,
+  /** 互救：队友罚站后，扔纸飞机的延迟 */
+  decoyDelaySec: 2,
+  /**
+   * 反应延迟：安全窗口关闭后还会继续作案这么久（真人来不及收手）。
+   * 仿真实测：不加这个参数时 AI 队友永远零破绽，240s 内抓捕 0 次，
+   * 罚站 / 切人 / 解救整条链路在无头仿真里走不到。
+   */
+  reactionMinSec: 0.3,
+  reactionMaxSec: 0.9,
+  /**
+   * 失手：每秒触发概率。触发后不管安不安全都继续作案 mistakeMin~MaxSec。
+   * 方案 Slice 3 DoD 要求「AI 捣蛋鬼不送人头也不开挂」，完美 AI 属于开挂。
+   */
+  mistakePerSec: 0.05,
+  /** 角色承诺：在座位上至少待这么久才重新评估「要不要去救人 / 扔飞机」 */
+  roleHoldSec: 1.5,
+  /**
+   * 作案后的装乖时间：真人不會一直吃，AI 也不该 100% 效率。
+   * 仿真实测：不给队友歇息时，3 名 AI 队友自己就能打 7520~9920 分，
+   * 玩家全程躺平也能赢——玩家的贡献被稀释到 1/4，等于没有。
+   */
+  restAfterTaskSec: 5,
+  mistakeMinSec: 1.0,
+  mistakeMaxSec: 2.5,
 } as const;

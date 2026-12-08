@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GameEngine, IDLE_INPUT, type InputSnapshot } from '../src/core/GameEngine';
+import { SOLO_CONFIG } from '../src/core/headless';
 import type { Vec3 } from '../src/types/game';
 
 /**
@@ -7,7 +8,7 @@ import type { Vec3 } from '../src/types/game';
  * 覆盖：过道行走、钻桌底、桌底禁止起立、走廊双门回路、固定步长。
  */
 function sandbox(): GameEngine {
-  return new GameEngine({ teacherAI: false, studentSeat: 13 });
+  return new GameEngine({ ...SOLO_CONFIG, teacherAI: false, playerSeat: 13 });
 }
 
 function press(engine: GameEngine, patch: Partial<InputSnapshot>): void {
@@ -16,13 +17,13 @@ function press(engine: GameEngine, patch: Partial<InputSnapshot>): void {
 
 function walkTo(engine: GameEngine, target: Vec3, maxTicks = 2400): boolean {
   for (let i = 0; i < maxTicks; i++) {
-    const p = engine.student.position;
+    const p = engine.activeStudent.position;
     const dx = target.x - p.x;
     const dz = target.z - p.z;
     if (Math.hypot(dx, dz) < 0.05) return true;
     press(engine, { forward: 1, yaw: Math.atan2(-dx, -dz) });
-    expect(Number.isFinite(engine.student.position.x)).toBe(true);
-    expect(Number.isFinite(engine.student.position.z)).toBe(true);
+    expect(Number.isFinite(engine.activeStudent.position.x)).toBe(true);
+    expect(Number.isFinite(engine.activeStudent.position.z)).toBe(true);
   }
   return false;
 }
@@ -30,7 +31,7 @@ function walkTo(engine: GameEngine, target: Vec3, maxTicks = 2400): boolean {
 describe('移动与碰撞 DoD（沙盒）', () => {
   it('端坐 → 起身 → 过道行走 → 钻桌底 → 桌底禁止起立 → 钻出 → 走廊双门回路', () => {
     const engine = sandbox();
-    const s = engine.student;
+    const s = engine.activeStudent;
     expect(s.posture).toBe('seated');
 
     // 起身（落到课桌后方过道中线）
@@ -73,8 +74,8 @@ describe('移动与碰撞 DoD（沙盒）', () => {
     const seat = engine.seats[20];
     expect(walkTo(engine, seat.standPoint), '走到空位旁').toBe(true);
     press(engine, { toggleSit: true });
-    expect(engine.student.posture).toBe('seated');
-    expect(engine.student.seatIndex).toBe(20);
+    expect(engine.activeStudent.posture).toBe('seated');
+    expect(engine.activeStudent.seatIndex).toBe(20);
   });
 
   it('固定步长：144Hz 下 1 秒仍推进 60 tick', () => {
@@ -82,30 +83,30 @@ describe('移动与碰撞 DoD（沙盒）', () => {
     press(engine, { toggleSit: true });
     // 先走到左侧边过道（沿 z 方向是空的），再测位移
     expect(walkTo(engine, { x: 0.5, y: 0, z: 3.0 }), '走到左侧边过道').toBe(true);
-    const startZ = engine.student.position.z;
+    const startZ = engine.activeStudent.position.z;
     const input: InputSnapshot = { ...IDLE_INPUT, forward: 1, yaw: Math.PI };
     let ticks = 0;
     for (let f = 0; f < 144; f++) ticks += engine.advance(1 / 144, input);
     expect(ticks).toBeGreaterThanOrEqual(59);
     expect(ticks).toBeLessThanOrEqual(61);
-    expect(engine.student.position.z - startZ).toBeGreaterThan(2.5);
-    expect(engine.student.position.z - startZ).toBeLessThan(2.9);
+    expect(engine.activeStudent.position.z - startZ).toBeGreaterThan(2.5);
+    expect(engine.activeStudent.position.z - startZ).toBeLessThan(2.9);
   });
 
   it('单帧 dt 被钳制在 0.05s（切后台回来不会瞬移）', () => {
     const engine = sandbox();
     press(engine, { toggleSit: true });
     expect(walkTo(engine, { x: 0.5, y: 0, z: 3.0 }), '走到左侧边过道').toBe(true);
-    const startZ = engine.student.position.z;
+    const startZ = engine.activeStudent.position.z;
     engine.advance(5, { ...IDLE_INPUT, forward: 1, yaw: Math.PI });
-    expect(engine.student.position.z - startZ).toBeLessThan(0.05 * 2.8 + 0.01);
+    expect(engine.activeStudent.position.z - startZ).toBeLessThan(0.05 * 2.8 + 0.01);
   });
 
   it('讲台是地面高度区：站上去脚底抬高 0.25m', () => {
     const engine = sandbox();
     press(engine, { toggleSit: true });
     expect(walkTo(engine, { x: 5.125, y: 0, z: 1.0 }), '走上讲台').toBe(true);
-    expect(engine.student.position.y).toBeCloseTo(0.25, 5);
+    expect(engine.activeStudent.position.y).toBeCloseTo(0.25, 5);
     expect(engine.eyeHeight()).toBeCloseTo(1.55, 5);
   });
 });

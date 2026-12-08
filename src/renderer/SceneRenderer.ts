@@ -1,9 +1,31 @@
 import * as THREE from 'three';
 import { buildClassroom } from './ClassroomBuilder';
 import { buildDesks } from './DeskInstancer';
-import type { ColliderBox, DeskDef, ProjectileEntity, Vec3 } from '../types/game';
+import type {
+  ColliderBox,
+  DeskDef,
+  NpcPose,
+  ProjectileEntity,
+  ProjectileType,
+  SmokeZone,
+  StudentPosture,
+  Vec3,
+} from '../types/game';
 
 /** 渲染层每帧需要的最小快照（渲染层不直接依赖 GameEngine）。 */
+export interface StudentView {
+  id: string;
+  position: Vec3;
+  rotationY: number;
+  posture: StudentPosture;
+  handRaised: boolean;
+  headLowered: boolean;
+  role: 'prankster' | 'npc';
+  npcPose: NpcPose;
+  /** 玩家当前控制的角色：第一人称，不画身体 */
+  isActive: boolean;
+}
+
 export interface SceneView {
   eye: Vec3;
   yaw: number;
@@ -13,10 +35,52 @@ export interface SceneView {
     rotationY: number;
     isWritingBoard: boolean;
   };
+  students: readonly StudentView[];
   projectiles: readonly ProjectileEntity[];
+  smokes: readonly SmokeZone[];
 }
 
-const CHALK_POOL = 24;
+const PROJECTILE_POOL = 24;
+const SMOKE_POOL = 6;
+/** 学生实例上限：36 个座位 */
+const STUDENT_POOL = 40;
+
+const PROJECTILE_STYLE: Record<ProjectileType, { color: number; scale: number }> = {
+  chalk: { color: 0xffffff, scale: 0.045 },
+  eraser: { color: 0x4a6fa5, scale: 0.11 },
+  paper_plane: { color: 0xf5f5f5, scale: 0.09 },
+  smoke_grenade: { color: 0x9aa0a6, scale: 0.07 },
+  flashbang: { color: 0xffe066, scale: 0.07 },
+  sleep_dart: { color: 0x7ee081, scale: 0.05 },
+};
+
+/** 身体尺寸按姿态给（米）。crawling 是趴着：身体沿前进方向拉长。 */
+function bodySpec(p: StudentPosture): { w: number; h: number; d: number; headY: number; headFwd: number } {
+  switch (p) {
+    case 'seated':
+      return { w: 0.42, h: 0.95, d: 0.3, headY: 1.12, headFwd: 0 };
+    case 'crawling':
+      return { w: 0.44, h: 0.34, d: 0.95, headY: 0.38, headFwd: 0.5 };
+    case 'expelled':
+      return { w: 0, h: 0, d: 0, headY: 0, headFwd: 0 };
+    default:
+      return { w: 0.42, h: 1.38, d: 0.26, headY: 1.5, headFwd: 0 };
+  }
+}
+
+/** NPC 表现层姿态只改头部高低（方案 §4.3：纯表现，不影响仿真）。 */
+function npcHeadOffset(pose: NpcPose): number {
+  switch (pose) {
+    case 'writing':
+      return -0.07;
+    case 'looking':
+      return 0.02;
+    case 'chin':
+      return -0.03;
+    case 'stretch':
+      return 0.1;
+  }
+}
 
 export class SceneRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -25,8 +89,17 @@ export class SceneRenderer {
 
   private readonly teacherGroup = new THREE.Group();
   private readonly teacherArm: THREE.Mesh;
-  private readonly chalkMeshes: THREE.Mesh[] = [];
+  private readonly bodies: THREE.InstancedMesh;
+  private readonly heads: THREE.InstancedMesh;
+  private readonly hands: THREE.InstancedMesh;
+  private readonly projectileMeshes: THREE.Mesh[] = [];
+  private readonly projectileMats = new Map<ProjectileType, THREE.MeshBasicMaterial>();
+  private readonly smokeMeshes: THREE.Mesh[] = [];
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly dummy = new THREE.Object3D();
+  private readonly colorNpc = new THREE.Color(0x6f7f9a);
+  private readonly colorPrankster = new THREE.Color(0x2f6fdf);
+  private readonly colorSkin = new THREE.Color(0xe8c39e);
 
   constructor(canvas: HTMLCanvasElement, colliders: readonly ColliderBox[], desks: readonly DeskDef[]) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -48,13 +121,44 @@ export class SceneRenderer {
     this.teacherArm = this.buildTeacher();
     this.scene.add(this.teacherGroup);
 
-    const chalkGeo = new THREE.SphereGeometry(0.045, 8, 6);
-    const chalkMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    this.disposables.push(chalkGeo, chalkMat);
-    for (let i = 0; i < CHALK_POOL; i++) {
-      const m = new THREE.Mesh(chalkGeo, chalkMat);
+    // 28 名学生用 InstancedMesh：3 次 draw call 画完整个教室的人
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const headGeo = new THREE.SphereGeometry(0.5, 12, 10);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    this.disposables.push(boxGeo, headGeo, bodyMat, headMat);
+    this.bodies = new THREE.InstancedMesh(boxGeo, bodyMat, STUDENT_POOL);
+    this.heads = new THREE.InstancedMesh(headGeo, headMat, STUDENT_POOL);
+    this.hands = new THREE.InstancedMesh(boxGeo, bodyMat, STUDENT_POOL);
+    for (const m of [this.bodies, this.heads, this.hands]) {
+      m.count = 0;
+      m.frustumCulled = false; // 实例位置每帧都变，包围球不维护
+      this.scene.add(m);
+    }
+
+    const projGeo = new THREE.SphereGeometry(1, 8, 6);
+    this.disposables.push(projGeo);
+    for (let i = 0; i < PROJECTILE_POOL; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      this.disposables.push(mat);
+      const m = new THREE.Mesh(projGeo, mat);
       m.visible = false;
-      this.chalkMeshes.push(m);
+      this.projectileMeshes.push(m);
+      this.scene.add(m);
+    }
+
+    const smokeGeo = new THREE.SphereGeometry(1, 16, 12);
+    const smokeMat = new THREE.MeshBasicMaterial({
+      color: 0xd8d8d8,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    this.disposables.push(smokeGeo, smokeMat);
+    for (let i = 0; i < SMOKE_POOL; i++) {
+      const m = new THREE.Mesh(smokeGeo, smokeMat);
+      m.visible = false;
+      this.smokeMeshes.push(m);
       this.scene.add(m);
     }
   }
@@ -91,6 +195,65 @@ export class SceneRenderer {
     this.camera.updateProjectionMatrix();
   }
 
+  private updateStudents(students: readonly StudentView[]): void {
+    const d = this.dummy;
+    let n = 0;
+    let hands = 0;
+    for (const s of students) {
+      if (s.isActive || s.posture === 'expelled' || n >= STUDENT_POOL) continue;
+      const spec = bodySpec(s.posture);
+      const fx = -Math.sin(s.rotationY);
+      const fz = -Math.cos(s.rotationY);
+
+      d.position.set(s.position.x, s.position.y + spec.h / 2, s.position.z);
+      d.rotation.set(0, s.rotationY, 0);
+      d.scale.set(spec.w, spec.h, spec.d);
+      d.updateMatrix();
+      this.bodies.setMatrixAt(n, d.matrix);
+      this.bodies.setColorAt(n, s.role === 'prankster' ? this.colorPrankster : this.colorNpc);
+
+      const headY =
+        spec.headY +
+        (s.role === 'npc' && s.posture === 'seated' ? npcHeadOffset(s.npcPose) : 0) -
+        (s.headLowered ? 0.1 : 0);
+      d.position.set(
+        s.position.x + fx * spec.headFwd,
+        s.position.y + headY,
+        s.position.z + fz * spec.headFwd,
+      );
+      d.rotation.set(0, s.rotationY, 0);
+      d.scale.set(0.3, 0.3, 0.3);
+      d.updateMatrix();
+      this.heads.setMatrixAt(n, d.matrix);
+      this.heads.setColorAt(n, this.colorSkin);
+
+      // 只有手抬到嘴边（作案中）才画手：这是玩家判断队友是否在整活的可见线索
+      if (s.handRaised && hands < STUDENT_POOL) {
+        d.position.set(
+          s.position.x + fx * 0.26,
+          s.position.y + 1.0,
+          s.position.z + fz * 0.26,
+        );
+        d.rotation.set(0, s.rotationY, 0);
+        d.scale.set(0.09, 0.09, 0.16);
+        d.updateMatrix();
+        this.hands.setMatrixAt(hands, d.matrix);
+        this.hands.setColorAt(hands, this.colorSkin);
+        hands++;
+      }
+      n++;
+    }
+    this.bodies.count = n;
+    this.heads.count = n;
+    this.hands.count = hands;
+    this.bodies.instanceMatrix.needsUpdate = true;
+    this.heads.instanceMatrix.needsUpdate = true;
+    this.hands.instanceMatrix.needsUpdate = true;
+    if (this.bodies.instanceColor) this.bodies.instanceColor.needsUpdate = true;
+    if (this.heads.instanceColor) this.heads.instanceColor.needsUpdate = true;
+    if (this.hands.instanceColor) this.hands.instanceColor.needsUpdate = true;
+  }
+
   render(view: SceneView): void {
     this.camera.position.set(view.eye.x, view.eye.y, view.eye.z);
     this.camera.rotation.set(view.pitch, view.yaw, 0);
@@ -102,12 +265,34 @@ export class SceneRenderer {
     this.teacherArm.rotation.x = t.isWritingBoard ? -2.1 : 0;
     this.teacherArm.position.y = t.isWritingBoard ? 1.42 : 1.2;
 
-    for (let i = 0; i < this.chalkMeshes.length; i++) {
-      const mesh = this.chalkMeshes[i];
+    this.updateStudents(view.students);
+
+    for (let i = 0; i < this.projectileMeshes.length; i++) {
+      const mesh = this.projectileMeshes[i];
       const p = view.projectiles[i];
       if (p && p.active) {
+        const style = PROJECTILE_STYLE[p.type];
+        let mat = this.projectileMats.get(p.type);
+        if (!mat) {
+          mat = mesh.material as THREE.MeshBasicMaterial;
+          this.projectileMats.set(p.type, mat);
+        }
+        (mesh.material as THREE.MeshBasicMaterial).color.setHex(style.color);
+        mesh.scale.setScalar(style.scale);
         mesh.visible = true;
         mesh.position.set(p.position.x, p.position.y, p.position.z);
+      } else {
+        mesh.visible = false;
+      }
+    }
+
+    for (let i = 0; i < this.smokeMeshes.length; i++) {
+      const mesh = this.smokeMeshes[i];
+      const s = view.smokes[i];
+      if (s && s.remainingTime > 0) {
+        mesh.visible = true;
+        mesh.position.set(s.position.x, s.position.y + 1.0, s.position.z);
+        mesh.scale.setScalar(s.radius);
       } else {
         mesh.visible = false;
       }
@@ -118,6 +303,9 @@ export class SceneRenderer {
 
   dispose(): void {
     for (const d of this.disposables) d.dispose();
+    this.bodies.dispose();
+    this.heads.dispose();
+    this.hands.dispose();
     this.renderer.dispose();
   }
 }

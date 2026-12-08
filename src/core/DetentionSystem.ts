@@ -1,6 +1,6 @@
-import { DETENTION } from '../data/teachers';
+import { DETENTION, RESCUE } from '../data/teachers';
 import type { World } from './World';
-import type { TeacherEntity } from '../types/game';
+import type { StudentEntity, TeacherEntity } from '../types/game';
 
 /**
  * 罚站开溜窗口是否打开。
@@ -20,76 +20,178 @@ export function isEscapeWindowOpen(t: TeacherEntity): boolean {
   );
 }
 
+/** 学生本 tick 的意图（玩家来自输入，AI 队友来自 PranksterAI）。 */
+export interface StudentIntent {
+  interact: boolean;
+  pretend: boolean;
+}
+
 /**
- * 抓捕 → 押送 → 罚站 → 开溜 / 退场。
- * Slice 1 没有队友，所以「拍肩解救」不适用，只剩开溜一条路。
+ * 抓捕 → 押送 → 罚站 → 开溜 / 拍肩解救 / 退场，以及「全军覆没」判定。
  */
 export class DetentionSystem {
+  /** 罚站位占用表：zoneIndex -> studentId */
+  private readonly zoneOwner: Array<string | null> = DETENTION.zones.map(() => null);
+
   constructor(private readonly world: World) {}
 
+  /** 分配一个没人站的罚站位。 */
+  private claimZone(s: StudentEntity): number {
+    for (let i = 0; i < this.zoneOwner.length; i++) {
+      if (this.zoneOwner[i] === null || this.zoneOwner[i] === s.id) {
+        this.zoneOwner[i] = s.id;
+        return i;
+      }
+    }
+    // 全占满时退回按被抓次数取模（理论上不会发生：罚站位数量 >= 捣蛋学生数）
+    return (s.caughtCount - 1) % DETENTION.zones.length;
+  }
+
+  private releaseZone(s: StudentEntity): void {
+    for (let i = 0; i < this.zoneOwner.length; i++) {
+      if (this.zoneOwner[i] === s.id) this.zoneOwner[i] = null;
+    }
+  }
+
+  zoneOf(s: StudentEntity): { x: number; z: number } {
+    const idx = this.zoneOwner.findIndex((id) => id === s.id);
+    const zone = DETENTION.zones[idx >= 0 ? idx : 0];
+    return { x: zone.x, z: zone.z };
+  }
+
   /** 第 3 次被抓直接请家长退场；否则进入押送。 */
-  startArrest(): void {
-    const s = this.world.student;
+  startArrest(s: StudentEntity): void {
     s.caughtCount += 1;
     s.activeTaskId = null;
     s.handRaised = false;
+    s.headLowered = false;
     s.escapeProgress = 0;
+    s.rescueProgress = 0;
     s.stunTimer = 0;
-    this.world.pushEvent({ type: 'arrest', time: this.world.time });
+    this.world.pushEvent({ type: 'arrest', studentId: s.id, time: this.world.time });
 
     if (s.caughtCount >= DETENTION.maxRescues + 1) {
-      this.world.expelStudent();
+      this.world.expelStudent(s);
       return;
     }
+    this.claimZone(s);
     s.posture = 'escort';
   }
 
-  beginDetention(): void {
-    const s = this.world.student;
+  beginDetention(s: StudentEntity): void {
     s.posture = 'detention';
     s.detentionTimer = DETENTION.timerSec;
     s.escapeProgress = 0;
-    this.world.pushEvent({ type: 'detention_start', time: this.world.time });
+    s.rescueProgress = 0;
+    this.world.pushEvent({ type: 'detention_start', studentId: s.id, time: this.world.time });
+  }
+
+  /** 罚站位坐标（押送终点）。 */
+  escortTarget(s: StudentEntity): { x: number; z: number } {
+    return this.zoneOf(s);
   }
 
   /**
-   * @param interact 玩家是否按住 E（开溜读条）
-   * @param pretend 玩家是否按住 Space（假装反省）
-   * @param hasFreeTeammate 是否还有自由队友（假装反省在队友全灭时失效）
+   * 推进所有罚站中的学生。
+   * @param intents 每个学生的意图
    */
-  tick(dt: number, interact: boolean, pretend: boolean, hasFreeTeammate: boolean): void {
-    const s = this.world.student;
+  tick(dt: number, intents: ReadonlyMap<string, StudentIntent>): void {
     const t = this.world.teacher;
-    if (s.posture !== 'detention') return;
 
-    const slow = pretend && hasFreeTeammate ? DETENTION.pretendSlowFactor : 1;
-    s.detentionTimer -= dt * slow;
+    for (const s of this.world.pranksters) {
+      if (s.posture !== 'detention') continue;
+      const intent = intents.get(s.id);
+      const interact = intent?.interact ?? false;
+      const pretend = intent?.pretend ?? false;
+      const hasFree = this.world.hasFreeTeammate(s);
 
-    if (isEscapeWindowOpen(t) && interact) {
-      s.escapeProgress += dt / DETENTION.escapeHoldSec;
-    } else {
-      s.escapeProgress = Math.max(0, s.escapeProgress - dt * 2);
+      const slow = pretend && hasFree ? DETENTION.pretendSlowFactor : 1;
+      s.detentionTimer -= dt * slow;
+
+      if (isEscapeWindowOpen(t) && interact) {
+        s.escapeProgress += dt / DETENTION.escapeHoldSec;
+      } else {
+        s.escapeProgress = Math.max(0, s.escapeProgress - dt * 2);
+      }
+
+      // 拍肩解救：任意自由队友站在旁边按住 E
+      let beingRescued = false;
+      for (const other of this.world.pranksters) {
+        if (other.id === s.id) continue;
+        if (other.posture !== 'walking' && other.posture !== 'crawling') continue;
+        if (!intents.get(other.id)?.interact) continue;
+        const d = Math.hypot(other.position.x - s.position.x, other.position.z - s.position.z);
+        if (d <= RESCUE.range) {
+          beingRescued = true;
+          break;
+        }
+      }
+      if (beingRescued) s.rescueProgress += dt / RESCUE.holdSec;
+      else s.rescueProgress = Math.max(0, s.rescueProgress - dt * 2);
+
+      if (s.rescueProgress >= 1) {
+        const rescuer = this.world.pranksters.find(
+          (o) =>
+            o.id !== s.id &&
+            (o.posture === 'walking' || o.posture === 'crawling') &&
+            Math.hypot(o.position.x - s.position.x, o.position.z - s.position.z) <= RESCUE.range + 0.5,
+        );
+        this.freeStudent(s);
+        this.world.pushEvent({
+          type: 'rescue',
+          studentId: s.id,
+          rescuerId: rescuer?.id ?? '',
+          time: this.world.time,
+        });
+        continue;
+      }
+
+      if (s.escapeProgress >= 1) {
+        this.freeStudent(s);
+        this.world.addScore(-DETENTION.escapeScorePenalty);
+        this.world.sound.emit(
+          s.id,
+          s.position,
+          DETENTION.escapeSoundRadius,
+          DETENTION.escapeSoundLoudness,
+          'detention_escape',
+          this.world.time,
+        );
+        this.world.pushEvent({ type: 'escape', studentId: s.id, time: this.world.time });
+        continue;
+      }
+
+      if (s.detentionTimer <= 0) {
+        this.world.expelStudent(s);
+      }
     }
+  }
 
-    if (s.escapeProgress >= 1) {
-      s.posture = 'walking';
-      s.escapeProgress = 0;
-      s.detentionTimer = 0;
-      this.world.addScore(-DETENTION.escapeScorePenalty);
-      this.world.sound.emit(
-        s.id,
-        s.position,
-        DETENTION.escapeSoundRadius,
-        DETENTION.escapeSoundLoudness,
-        'detention_escape',
-        this.world.time,
-      );
-      this.world.pushEvent({ type: 'escape', time: this.world.time });
-      return;
-    }
+  /** 离开罚站（开溜或被救）。 */
+  freeStudent(s: StudentEntity): void {
+    this.releaseZone(s);
+    s.posture = 'walking';
+    s.escapeProgress = 0;
+    s.rescueProgress = 0;
+    s.detentionTimer = 0;
+  }
 
-    if (s.detentionTimer <= 0) {
-      this.world.expelStudent();
+  /**
+   * 「全军覆没」：所有未退场的捣蛋学生同时处于罚站状态持续 3 秒 ⇒ 老师提前获胜。
+   * 单人局不适用（需要 >= 2 名捣蛋学生）。
+   */
+  updateWipeAll(dt: number): boolean {
+    const alive = this.world.pranksters.filter((s) => s.posture !== 'expelled');
+    if (alive.length < DETENTION.wipeAllMinPranksters) {
+      this.world.match.wipeAllTimer = 0;
+      return false;
     }
+    const allDetained = alive.every((s) => s.posture === 'detention');
+    if (!allDetained) {
+      this.world.match.wipeAllTimer = 0;
+      return false;
+    }
+    this.world.match.wipeAllTimer += dt;
+    return this.world.match.wipeAllTimer >= DETENTION.wipeAllSec;
   }
 }
