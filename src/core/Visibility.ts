@@ -1,22 +1,66 @@
 import { HEIGHTS } from '../data/maps';
-import type { StudentPosture } from '../types/game';
+import { STUDENT } from '../data/teachers';
+import { isPointVisible } from './Physics3D';
+import type { ColliderBox, SmokeZone, StudentEntity, Vec3, VisibilitySample, VisibilityTarget } from '../types/game';
 
 /**
- * 各姿态的可见性采样点高度（相对脚底）。
- * 这是感知层唯一允许从姿态推导的信息——它是公开几何，不是状态作弊。
+ * 从学生**身体姿势**构造可见性采样点。
+ * 只读 posture / position / handRaised / isPeeking —— 这些都是可被观察的几何事实。
+ * **不读** activeTaskId / isPlayer / suspicionLevel：感知层拿不到「是否在作案」这个状态。
  */
-export const SAMPLE_HEIGHTS = {
-  seated: [HEIGHTS.seatedHead, HEIGHTS.seatedHand],
-  standing: [HEIGHTS.standingEye, 1.0],
-  crawling: [HEIGHTS.crawlingTop, HEIGHTS.crawlingEye],
-  /** 匍匐微探头：头顶抬到 0.80m，高于桌底净空 0.62m，会被射线打到 */
-  crawlingPeek: [HEIGHTS.crawlingTop + HEIGHTS.peekOffset, HEIGHTS.crawlingEye],
-} as const;
+export function buildVisibilityTarget(s: StudentEntity): VisibilityTarget {
+  const p = s.position;
+  const at = (y: number): Vec3 => ({ x: p.x, y: p.y + y, z: p.z });
 
-export function sampleHeightsFor(posture: StudentPosture, isPeeking: boolean): readonly number[] {
-  if (posture === 'crawling') return isPeeking ? SAMPLE_HEIGHTS.crawlingPeek : SAMPLE_HEIGHTS.crawling;
-  if (posture === 'seated' || posture === 'detention') return SAMPLE_HEIGHTS.seated;
-  return SAMPLE_HEIGHTS.standing;
+  switch (s.posture) {
+    case 'seated':
+      return {
+        posture: 'seated',
+        samples: [
+          { part: 'head', point: at(HEIGHTS.seatedHead) },
+          { part: 'hand', point: at(s.handRaised ? STUDENT.handRaisedY : STUDENT.handIdleY) },
+        ],
+      };
+    case 'crawling':
+      return {
+        posture: 'crawling',
+        samples: [
+          {
+            part: 'head',
+            point: at(s.isPeeking ? HEIGHTS.crawlingTop + HEIGHTS.peekOffset : HEIGHTS.crawlingTop),
+          },
+          { part: 'body', point: at(HEIGHTS.crawlingEye) },
+        ],
+      };
+    case 'stunned':
+    case 'walking':
+    case 'escort':
+    case 'detention':
+      return {
+        posture: s.posture,
+        samples: [
+          { part: 'head', point: at(HEIGHTS.standingEye) },
+          { part: 'body', point: at(1.0) },
+        ],
+      };
+    case 'expelled':
+      return { posture: 'expelled', samples: [] };
+  }
+}
+
+/** 采样点中有多少个对 eye 可见（不考虑视锥，视锥由调用方判断）。 */
+export function countVisibleSamples(
+  eye: Vec3,
+  samples: readonly VisibilitySample[],
+  maxDist: number,
+  colliders: readonly ColliderBox[],
+  smokes: readonly SmokeZone[] = [],
+): number {
+  let n = 0;
+  for (const s of samples) {
+    if (isPointVisible(eye, s.point, maxDist, colliders, smokes)) n++;
+  }
+  return n;
 }
 
 /** 可疑度增速的距离衰减（v2.1 C13）：13m 视距在教室里形同虚设，必须显式衰减。 */

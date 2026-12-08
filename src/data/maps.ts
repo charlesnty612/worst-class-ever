@@ -120,6 +120,8 @@ export function buildSeats(): SeatDef[] {
       index,
       deskIndex: desk.index,
       position: { x: desk.minX + DESK.width / 2, y: 0, z: desk.minZ + DESK.depth - 0.175 },
+      /** 起身/落座时站的位置：课桌后方过道中线 */
+      standPoint: { x: desk.minX + DESK.width / 2, y: 0, z: desk.maxZ + DESK_GAP / 2 },
       facingY: Math.PI, // 面向 -z（黑板）
       role: seatRole(index),
     };

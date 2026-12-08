@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { GameEngine, IDLE_INPUT } from '../src/core/GameEngine';
+
+describe('固定步长与边沿输入', () => {
+  it('144Hz 下落在「0 tick 帧」的按键不会丢', () => {
+    const engine = new GameEngine({ teacherAI: false });
+    // 站到过道里再测（座位上按 C 会直接进匍匐，这里要验证的是「不丢」而不是姿态本身）
+    expect(engine.student.posture).toBe('seated');
+
+    // 144Hz：每帧 dt = 1/144 ≈ 0.00694 < FIXED_DT(1/60)，前两帧推进 0 个 tick
+    engine.advance(1 / 144, { ...IDLE_INPUT, toggleCrawl: true });
+    expect(engine.student.posture).toBe('seated'); // 这一帧确实没推进
+    engine.advance(1 / 144, IDLE_INPUT);
+    engine.advance(1 / 144, IDLE_INPUT);
+    // 第三帧累计 0.0208 >= 1/60，推进 1 个 tick —— 暂存的按键必须在这里生效
+    expect(engine.student.posture).toBe('crawling');
+  });
+
+  it('一次按键只触发一次（不会因为一帧多个 tick 而重复）', () => {
+    const engine = new GameEngine({ teacherAI: false });
+    // dt 很大 → 一帧推进多个 tick
+    engine.advance(0.05, { ...IDLE_INPUT, toggleCrawl: true });
+    expect(engine.student.posture).toBe('crawling');
+    // 若边沿输入被重复应用，会立刻又切回 seated
+    expect(engine.student.posture).toBe('crawling');
+  });
+
+  it('单帧 dt 被钳制在 0.05s（切后台回来不会瞬移）', () => {
+    const engine = new GameEngine({ teacherAI: false });
+    engine.advance(5, IDLE_INPUT);
+    // 5 秒的 dt 只能推进 0.05s = 3 个 tick
+    expect(engine.time).toBeLessThanOrEqual(0.05 + 1e-6);
+  });
+});

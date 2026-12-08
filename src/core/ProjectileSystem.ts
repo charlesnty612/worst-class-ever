@@ -1,0 +1,95 @@
+import { CHALK } from '../data/teachers';
+import { raycast } from './Physics3D';
+import type { ColliderBox, ProjectileEntity, ProjectileType, Vec3 } from '../types/game';
+
+export interface HitTarget {
+  id: string;
+  position: Vec3;
+  radius: number;
+  height: number;
+}
+
+export interface ProjectileHit {
+  projectile: ProjectileEntity;
+  kind: 'target' | 'world' | 'expired';
+  targetId?: string;
+}
+
+export class ProjectileSystem {
+  readonly active: ProjectileEntity[] = [];
+  private nextId = 1;
+
+  spawn(type: ProjectileType, ownerId: string, position: Vec3, velocity: Vec3): ProjectileEntity {
+    const p: ProjectileEntity = {
+      id: 'prj_' + this.nextId++,
+      type,
+      ownerId,
+      position: { ...position },
+      velocity: { ...velocity },
+      travelled: 0,
+      active: true,
+    };
+    this.active.push(p);
+    return p;
+  }
+
+  /** 推进所有抛射物，返回本 tick 发生的命中/消失。 */
+  update(dt: number, colliders: readonly ColliderBox[], targets: readonly HitTarget[]): ProjectileHit[] {
+    const hits: ProjectileHit[] = [];
+    for (const p of this.active) {
+      if (!p.active) continue;
+      const prev = { ...p.position };
+      p.velocity.y -= CHALK.gravity * dt;
+      const nx = p.position.x + p.velocity.x * dt;
+      const ny = p.position.y + p.velocity.y * dt;
+      const nz = p.position.z + p.velocity.z * dt;
+      const dx = nx - prev.x;
+      const dy = ny - prev.y;
+      const dz = nz - prev.z;
+      const stepLen = Math.hypot(dx, dy, dz);
+
+      // 世界遮挡
+      if (stepLen > 1e-6) {
+        const dir = { x: dx / stepLen, y: dy / stepLen, z: dz / stepLen };
+        const blocked = raycast(prev, dir, stepLen, colliders);
+        if (blocked <= stepLen) {
+          p.position.x = prev.x + dir.x * blocked;
+          p.position.y = prev.y + dir.y * blocked;
+          p.position.z = prev.z + dir.z * blocked;
+          p.active = false;
+          hits.push({ projectile: p, kind: 'world' });
+          continue;
+        }
+      }
+
+      p.position.x = nx;
+      p.position.y = ny;
+      p.position.z = nz;
+      p.travelled += stepLen;
+
+      for (const t of targets) {
+        const ox = p.position.x - t.position.x;
+        const oz = p.position.z - t.position.z;
+        const r = t.radius + CHALK.hitRadius;
+        if (ox * ox + oz * oz > r * r) continue;
+        if (p.position.y < t.position.y || p.position.y > t.position.y + t.height) continue;
+        p.active = false;
+        hits.push({ projectile: p, kind: 'target', targetId: t.id });
+        break;
+      }
+
+      if (p.active && (p.travelled > CHALK.range || p.position.y < 0)) {
+        p.active = false;
+        hits.push({ projectile: p, kind: 'expired' });
+      }
+    }
+    if (this.active.some((p) => !p.active)) {
+      this.active.splice(0, this.active.length, ...this.active.filter((p) => p.active));
+    }
+    return hits;
+  }
+
+  clear(): void {
+    this.active.length = 0;
+  }
+}

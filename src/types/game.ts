@@ -3,14 +3,15 @@ export type DifficultyLevel = 'intern' | 'homeroom' | 'dean';
 export type MapId = 'classroom_day' | 'classroom_night' | 'computer_lab';
 
 /**
- * 学生姿态。注意：作案不改变姿态（端坐作案仍为 'seated'），
- * 作案状态由 activeTaskId 表达。感知层禁止读取 activeTaskId。
+ * 学生姿态。作案不改变姿态（端坐作案仍为 'seated'）；
+ * 手是否抬到嘴边是**身体姿势**（handRaised），属于可被观察的几何事实。
  */
 export type StudentPosture =
   | 'seated'
   | 'walking'
   | 'crawling'
   | 'stunned'
+  | 'escort' // 被押送去罚站区
   | 'detention'
   | 'expelled';
 
@@ -20,7 +21,6 @@ export interface Vec3 {
   z: number;
 }
 
-/** 真 3D AABB。碰撞以 Y 区间重叠为准；三个 blocks* 是声明式元数据，由 map.test.ts 断言与几何一致。 */
 export interface ColliderBox {
   id: string;
   min: Vec3;
@@ -43,6 +43,7 @@ export interface SeatDef {
   index: number;
   deskIndex: number;
   position: Vec3;
+  standPoint: Vec3;
   facingY: number;
   role: 'npc' | 'prankster' | 'empty';
 }
@@ -65,12 +66,21 @@ export interface SmokeZone {
   remainingTime: number;
 }
 
+export type ProjectileType =
+  | 'chalk'
+  | 'eraser'
+  | 'paper_plane'
+  | 'smoke_grenade'
+  | 'flashbang'
+  | 'sleep_dart';
+
 export interface ProjectileEntity {
   id: string;
-  type: 'chalk' | 'eraser' | 'paper_plane' | 'smoke_grenade' | 'flashbang' | 'sleep_dart';
+  type: ProjectileType;
   ownerId: string;
   position: Vec3;
   velocity: Vec3;
+  travelled: number;
   active: boolean;
 }
 
@@ -89,7 +99,7 @@ export interface SoundEvent {
   position: Vec3;
   radius: number;
   loudness: number;
-  tag: 'snack' | 'phone' | 'footstep' | 'decoy' | 'detention_escape';
+  tag: 'snack' | 'phone' | 'footstep' | 'decoy' | 'detention_escape' | 'chalk';
   timestamp: number;
 }
 
@@ -103,6 +113,8 @@ export interface StudentEntity {
   velocity: Vec3;
   rotationY: number;
   posture: StudentPosture;
+  /** 身体姿势：手是否抬到嘴边（TaskSystem 写入）。感知层可以读——它是可见的几何事实。 */
+  handRaised: boolean;
   isPretendingNote: boolean;
   isPeeking: boolean;
   activeTaskId: string | null;
@@ -133,7 +145,8 @@ export interface TeacherEntity {
   misjudgeStunTimer: number;
   chalkCooldown: number;
   eraserCooldown: number;
-  aiState: 'write_board' | 'scan' | 'patrol' | 'investigate' | 'chase' | 'stunned';
+  aiState: 'write_board' | 'scan' | 'patrol' | 'investigate' | 'chase' | 'escort';
+  stateTime: number;
   alertTargetPos: Vec3 | null;
   feintTurnTimer: number;
   blindTimer: number;
@@ -156,8 +169,29 @@ export interface MatchState {
   endReason: string;
 }
 
-/** 感知层唯一允许的输入：位置 + 姿态高度尺标。禁止携带 activeTaskId / isPlayer 等状态。 */
-export interface VisibilityTarget {
-  feet: Vec3;
-  sampleHeights: readonly number[];
+/** 可见性采样点。part 决定可疑度规则（端坐时只有手部可见才算异常）。 */
+export interface VisibilitySample {
+  part: 'head' | 'hand' | 'body';
+  point: Vec3;
 }
+
+/**
+ * 感知层唯一允许的输入：姿态 + 采样点几何。
+ * **禁止**包含 activeTaskId / isPlayer / suspicionLevel 等状态字段。
+ */
+export interface VisibilityTarget {
+  posture: StudentPosture;
+  samples: readonly VisibilitySample[];
+}
+
+export type EngineEvent =
+  | { type: 'teacher_state'; state: TeacherEntity['aiState']; time: number }
+  | { type: 'chalk_thrown'; time: number }
+  | { type: 'student_hit'; time: number }
+  | { type: 'arrest'; time: number }
+  | { type: 'detention_start'; time: number }
+  | { type: 'escape'; time: number }
+  | { type: 'expelled'; time: number }
+  | { type: 'bite'; time: number }
+  | { type: 'task_done'; score: number; time: number }
+  | { type: 'match_end'; winner: 'teacher' | 'prankster'; reason: string; time: number };

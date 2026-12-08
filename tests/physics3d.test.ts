@@ -1,17 +1,52 @@
 import { describe, expect, it } from 'vitest';
 import { BODY, DESK, buildColliders } from '../src/data/maps';
-import { canStandUp, isPointVisible, moveBody, visibleFraction } from '../src/core/Physics3D';
-import { SAMPLE_HEIGHTS } from '../src/core/Visibility';
-import type { ColliderBox, SmokeZone } from '../src/types/game';
+import { canStandUp, isPointVisible, moveBody } from '../src/core/Physics3D';
+import { buildVisibilityTarget, countVisibleSamples } from '../src/core/Visibility';
+import type { ColliderBox, SmokeZone, StudentEntity, StudentPosture, Vec3 } from '../src/types/game';
 
 const colliders = buildColliders();
 
-// 课桌 0（col0,row0）：x[1.0,1.75] z[2.75,3.375]，无书堆
-// 课桌 1（col1,row0）：x[2.5,3.25] z[2.75,3.375]，有书堆
 const DESK0 = { minX: 1.0, maxX: 1.75, minZ: 2.75, maxZ: 3.375 };
 const DESK_CENTER_Z = 3.0625;
 const GROUND_TEACHER_EYE = { x: 1.375, y: 1.65, z: 0.1 };
 const PODIUM_TEACHER_EYE = { x: 5.125, y: 2.15, z: 1.0 };
+
+/** 只填构建可见性采样点所需的字段（posture / position / handRaised / isPeeking）。 */
+function studentAt(
+  posture: StudentPosture,
+  feet: Vec3,
+  opts: { handRaised?: boolean; isPeeking?: boolean } = {},
+): StudentEntity {
+  return {
+    id: 't',
+    name: 't',
+    role: 'prankster',
+    isPlayer: false,
+    seatIndex: 0,
+    position: feet,
+    velocity: { x: 0, y: 0, z: 0 },
+    rotationY: 0,
+    posture,
+    handRaised: opts.handRaised ?? false,
+    isPretendingNote: false,
+    isPeeking: opts.isPeeking ?? false,
+    activeTaskId: null,
+    taskProgress: 0,
+    lastPrankEndTime: -99,
+    suspicionLevel: 0,
+    inventory: [],
+    stunTimer: 0,
+    caughtCount: 0,
+    detentionTimer: 0,
+    rescueProgress: 0,
+    escapeProgress: 0,
+    invisibleTimer: 0,
+    speedMultiplier: 1,
+  };
+}
+
+const visibleCount = (eye: Vec3, posture: StudentPosture, feet: Vec3, opts = {}): number =>
+  countVisibleSamples(eye, buildVisibilityTarget(studentAt(posture, feet, opts)).samples, 13, colliders);
 
 describe('移动碰撞', () => {
   it('站立角色被课桌挡住', () => {
@@ -52,29 +87,30 @@ describe('起立保护', () => {
 });
 
 describe('可见性（射线实测）', () => {
-  it('端坐学生：头部可见、手部被书堆遮挡 ⇒ 可见比例 0.5', () => {
-    const feet = { x: 2.875, y: 0, z: 3.2 }; // 课桌 1 的座位
-    expect(visibleFraction(PODIUM_TEACHER_EYE, feet, SAMPLE_HEIGHTS.seated, 13, colliders)).toBe(0.5);
+  it('端坐、手放桌面：头可见、手被书堆遮挡 ⇒ 1/2 可见', () => {
+    expect(visibleCount(PODIUM_TEACHER_EYE, 'seated', { x: 2.875, y: 0, z: 3.2 })).toBe(1);
+  });
+
+  it('端坐、手抬到嘴边：手越过书堆 ⇒ 2/2 可见（这就是被老师看见的「作案」特征）', () => {
+    expect(visibleCount(PODIUM_TEACHER_EYE, 'seated', { x: 2.875, y: 0, z: 3.2 }, { handRaised: true })).toBe(2);
   });
 
   it('桌底匍匐：正面老师完全看不见（前挡板生效）', () => {
     for (const d of [0.05, 0.3, 0.6]) {
-      const feet = { x: 1.375, y: 0, z: DESK0.minZ + d };
-      expect(visibleFraction(GROUND_TEACHER_EYE, feet, SAMPLE_HEIGHTS.crawling, 13, colliders), `d=${d}`).toBe(0);
+      expect(visibleCount(GROUND_TEACHER_EYE, 'crawling', { x: 1.375, y: 0, z: DESK0.minZ + d }), 'd=' + d).toBe(0);
     }
   });
 
-  /**
-   * 用最后一排课桌（col0,row5，z[9.625,10.25]）测「从背后看桌底」：
-   * 背后是空的后排空地，没有前排书堆遮挡射线。
-   * 老师距桌后缘 E=1.35m ⇒ 临界深度 0.1165·E ≈ 0.157m。
-   */
   it('桌底匍匐：贴着后缘时从背后完全可见；深入桌心后头部被桌面挡住', () => {
     const backTeacher = { x: 1.375, y: 1.65, z: 11.6 };
-    const nearBackEdge = { x: 1.375, y: 0, z: 10.25 - 0.075 };
-    const deeper = { x: 1.375, y: 0, z: 10.25 - 0.3 };
-    expect(visibleFraction(backTeacher, nearBackEdge, SAMPLE_HEIGHTS.crawling, 13, colliders)).toBe(1);
-    expect(visibleFraction(backTeacher, deeper, SAMPLE_HEIGHTS.crawling, 13, colliders)).toBe(0.5);
+    expect(visibleCount(backTeacher, 'crawling', { x: 1.375, y: 0, z: 10.25 - 0.075 })).toBe(2);
+    expect(visibleCount(backTeacher, 'crawling', { x: 1.375, y: 0, z: 10.25 - 0.3 })).toBe(1);
+  });
+
+  it('匍匐微探头：头顶抬到 0.80m 后从正面也能被看见', () => {
+    const feet = { x: 1.375, y: 0, z: DESK0.minZ + 0.3 };
+    expect(visibleCount(GROUND_TEACHER_EYE, 'crawling', feet)).toBe(0);
+    expect(visibleCount(GROUND_TEACHER_EYE, 'crawling', feet, { isPeeking: true })).toBeGreaterThan(0);
   });
 
   it('墙体阻断视线，但门洞可透视', () => {
@@ -92,8 +128,7 @@ describe('可见性（射线实测）', () => {
   });
 
   it('超出视距不可见', () => {
-    const target = { x: 1.375, y: 1.2, z: 2.3 };
-    expect(isPointVisible(GROUND_TEACHER_EYE, target, 2, colliders)).toBe(false);
+    expect(isPointVisible(GROUND_TEACHER_EYE, { x: 1.375, y: 1.2, z: 2.3 }, 2, colliders)).toBe(false);
   });
 });
 
@@ -116,10 +151,9 @@ describe('桌底可见性的几何不变量', () => {
     },
   ];
 
-  const headHeight = 0.5;
   const headVisible = (E: number, d: number): boolean => {
     const eye = { x: DESK.width / 2, y: 1.65, z: DESK.depth + E };
-    const point = { x: DESK.width / 2, y: headHeight, z: DESK.depth - d };
+    const point = { x: DESK.width / 2, y: 0.5, z: DESK.depth - d };
     return isPointVisible(eye, point, 50, synthetic);
   };
 

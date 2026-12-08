@@ -2,7 +2,18 @@ import type { InputSnapshot } from '../core/GameEngine';
 
 const SENSITIVITY = 0.0022;
 const PITCH_LIMIT = 1.45;
-const HANDLED_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'KeyQ', 'Tab', 'Space']);
+const HANDLED_KEYS = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'KeyC',
+  'KeyF',
+  'KeyQ',
+  'KeyE',
+  'Space',
+  'Tab',
+]);
 
 /**
  * 键鼠输入 + PointerLock 管理。
@@ -12,14 +23,15 @@ const HANDLED_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'KeyQ', 'T
 export class InputController {
   yaw = Math.PI;
   pitch = 0;
-  onToggleCrawl: (() => void) | null = null;
   onLockChange: ((locked: boolean, userInitiated: boolean) => void) | null = null;
-
   /** 降级模式：PointerLock 不可用时，按住左键拖动转视角 */
   onPause: (() => void) | null = null;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly keys = new Set<string>();
+  private pendingCrawl = false;
+  private pendingSit = false;
+  private rightMouse = false;
   private expectingProgrammaticExit = false;
   private skipNextMove = false;
   private fallback = false;
@@ -28,7 +40,11 @@ export class InputController {
     this.canvas = canvas;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
     document.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener('mousedown', this.onMouseDown);
+    document.addEventListener('mouseup', this.onMouseUp);
+    document.addEventListener('contextmenu', this.onContextMenu);
     document.addEventListener('pointerlockchange', this.onLockChangeInternal);
     document.addEventListener('pointerlockerror', this.onLockError);
   }
@@ -49,7 +65,7 @@ export class InputController {
 
   deactivateFallback(): void {
     this.fallback = false;
-    this.keys.clear();
+    this.clearHeld();
   }
 
   requestLock(): void {
@@ -68,23 +84,46 @@ export class InputController {
     }
   }
 
+  /**
+   * 取一帧输入。C / F 是边沿输入：取走后清零。
+   * 若这一帧引擎没有推进任何 tick，GameEngine 会把边沿输入暂存到下一帧。
+   */
   snapshot(): InputSnapshot {
     const k = this.keys;
-    return {
+    const snap: InputSnapshot = {
       forward: (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0),
       strafe: (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
       yaw: this.yaw,
       pitch: this.pitch,
       peek: k.has('KeyQ'),
+      note: this.rightMouse,
+      interact: k.has('KeyE'),
+      pretend: k.has('Space'),
+      toggleCrawl: this.pendingCrawl,
+      toggleSit: this.pendingSit,
     };
+    this.pendingCrawl = false;
+    this.pendingSit = false;
+    return snap;
   }
 
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('mousedown', this.onMouseDown);
+    document.removeEventListener('mouseup', this.onMouseUp);
+    document.removeEventListener('contextmenu', this.onContextMenu);
     document.removeEventListener('pointerlockchange', this.onLockChangeInternal);
     document.removeEventListener('pointerlockerror', this.onLockError);
+  }
+
+  private clearHeld(): void {
+    this.keys.clear();
+    this.rightMouse = false;
+    this.pendingCrawl = false;
+    this.pendingSit = false;
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -96,11 +135,30 @@ export class InputController {
       return;
     }
     this.keys.add(e.code);
-    if (e.code === 'KeyC') this.onToggleCrawl?.();
+    if (e.code === 'KeyC') this.pendingCrawl = true;
+    if (e.code === 'KeyF') this.pendingSit = true;
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
+  };
+
+  /** 窗口失焦时清空按住的键，否则切回来会「卡键」一直走。 */
+  private readonly onBlur = (): void => {
+    this.clearHeld();
+  };
+
+  private readonly onMouseDown = (e: MouseEvent): void => {
+    if (!this.active) return;
+    if (e.button === 2) this.rightMouse = true;
+  };
+
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 2) this.rightMouse = false;
+  };
+
+  private readonly onContextMenu = (e: MouseEvent): void => {
+    if (this.active) e.preventDefault();
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
@@ -125,7 +183,7 @@ export class InputController {
       this.skipNextMove = true;
       this.expectingProgrammaticExit = false;
     } else {
-      this.keys.clear();
+      this.clearHeld();
     }
     this.onLockChange?.(isLocked, !isLocked && !this.expectingProgrammaticExit);
     if (!isLocked) this.expectingProgrammaticExit = false;
