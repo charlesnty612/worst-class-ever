@@ -28,6 +28,8 @@ export interface MatchResult {
   chalkThrown: number;
   chalkHits: number;
   itemsUsed: number;
+  /** 各道具被使用的次数（按 item id）。用来看守「AI 队友会不会把新道具用成死代码」。 */
+  itemUses: Record<string, number>;
   smokes: number;
   blinds: number;
   sounds: number;
@@ -210,6 +212,7 @@ export function runMatch(config: Partial<MatchConfig>, policy: Policy, maxSecond
   let chalkThrown = 0;
   let chalkHits = 0;
   let itemsUsed = 0;
+  const itemUses: Record<string, number> = {};
   let smokes = 0;
   let blinds = 0;
   let boardSessions = 0;
@@ -259,6 +262,7 @@ export function runMatch(config: Partial<MatchConfig>, policy: Policy, maxSecond
           break;
         case 'item_used':
           itemsUsed++;
+          itemUses[ev.item] = (itemUses[ev.item] ?? 0) + 1;
           break;
         case 'smoke':
           smokes++;
@@ -294,6 +298,7 @@ export function runMatch(config: Partial<MatchConfig>, policy: Policy, maxSecond
     chalkThrown,
     chalkHits,
     itemsUsed,
+    itemUses,
     smokes,
     blinds,
     sounds: engine.sound.emittedCount,
@@ -595,6 +600,8 @@ export interface TeacherMatchResult {
   chalkHits: number;
   misjudges: number;
   itemsUsed: number;
+  /** 各道具被使用的次数（按 item id）。用来看守「AI 队友会不会把新道具用成死代码」。 */
+  itemUses: Record<string, number>;
   smokes: number;
   /** 开局 60 秒内消耗的烟雾弹数量（防止 AI 开场烧光库存） */
   smokesFirstMinute: number;
@@ -643,6 +650,7 @@ export function runTeacherMatch(
   let chalkHits = 0;
   let misjudges = 0;
   let itemsUsed = 0;
+  const itemUses: Record<string, number> = {};
   let smokes = 0;
   let smokesFirstMinute = 0;
   let cameraSmokes = 0;
@@ -693,6 +701,7 @@ export function runTeacherMatch(
           break;
         case 'item_used':
           itemsUsed++;
+          itemUses[ev.item] = (itemUses[ev.item] ?? 0) + 1;
           if (ev.item === 'smoke_grenade' && ev.atFeet) {
             cameraSmokes++;
             if (ev.time <= 60) cameraSmokesFirstMinute++;
@@ -742,6 +751,7 @@ export function runTeacherMatch(
     chalkHits,
     misjudges,
     itemsUsed,
+    itemUses,
     smokes,
     smokesFirstMinute,
     cameraSmokes,

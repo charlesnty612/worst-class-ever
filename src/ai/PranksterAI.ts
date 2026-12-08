@@ -235,7 +235,9 @@ export class PranksterAI {
     const d = this.teacherDist();
     if (d > 5) return false;
 
-    if (d <= 3 && me.invisibleTimer <= 0 && (me.inventory.invisible_spray ?? 0) > 0) {
+    // 喷雾只在**已经被老师锁定追捕**时才用（D43「保守使用」）：
+    // 2026-12-09 标定实测——只要老师进 3m 就喷，会把老师模式的学生胜场从 22 推到 25/32（超 24 的上界）。
+    if (t.targetId === me.id && d <= 3 && me.invisibleTimer <= 0 && (me.inventory.invisible_spray ?? 0) > 0) {
       const slot = ITEM_SLOTS.indexOf('invisible_spray');
       if (slot >= 0 && this.items.use(me, slot)) {
         this.itemCooldown = 8;

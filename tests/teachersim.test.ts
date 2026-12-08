@@ -15,6 +15,7 @@ describe('Slice 3 DoD：老师模式无头仿真', () => {
     let studentWins = 0;
     let totalSec = 0;
     let boardSessions = 0;
+    const itemUses: Record<string, number> = {};
 
     for (const seed of SEEDS) {
       const r = runTeacherMatch({ ...TEAM_CONFIG, seed }, makeHumanTeacherPolicy({ seed }));
@@ -51,6 +52,7 @@ describe('Slice 3 DoD：老师模式无头仿真', () => {
       escapes += r.escapes;
       rescues += r.rescues;
       boardSessions += r.boardSessions;
+      for (const [k, v] of Object.entries(r.itemUses)) itemUses[k] = (itemUses[k] ?? 0) + v;
       totalSec += r.durationSec;
       if (r.winner === 'prankster') studentWins += 1;
     }
@@ -64,7 +66,8 @@ describe('Slice 3 DoD：老师模式无头仿真', () => {
         ' backDone=' + backDone + '/' + backStarts +
         ' escapes=' + escapes +
         ' rescues=' + rescues +
-        ' boardSessions=' + boardSessions,
+        ' boardSessions=' + boardSessions +
+        ' itemUses=' + JSON.stringify(itemUses),
     );
 
     expect(backStarts).toBeGreaterThan(0);

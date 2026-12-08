@@ -1,17 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildColliders, buildDesks, SEAT_FACING_YAW } from './data/maps';
-import { BOARD_DUTY, TEACHER_MODE } from './data/teachers';
-import { ITEMS, ITEM_SLOTS, itemName } from './data/items';
+import { BOARD_DUTY, TEACHERS, TEACHER_MODE } from './data/teachers';
+import { ITEMS, ITEM_SLOTS, TEACHER_ITEMS, TEACHER_ITEM_SLOTS, itemName } from './data/items';
+import { SPECIAL_TASKS, TASKS } from './data/tasks';
+import { AudioManager } from './audio/AudioManager';
 import { DEFAULT_CONFIG, GameEngine, isFreePosture } from './core/GameEngine';
 import { isEscapeWindowOpen } from './core/DetentionSystem';
 import { CctvSystem } from './core/CctvSystem';
 import { InputController } from './renderer/InputController';
 import { SceneRenderer } from './renderer/SceneRenderer';
 import { INITIAL_HUD, useHud, type HudState } from './store/hud';
-import type { EngineEvent, StudentPosture } from './types/game';
+import type { DifficultyLevel, EngineEvent, StudentPosture } from './types/game';
 
 type PlayMode = 'idle' | 'locked' | 'fallback';
 type PlayerRole = 'teacher' | 'prankster';
+
+interface MatchStats {
+  scoreByTask: Record<string, number>;
+  tasksDone: Record<string, number>;
+  arrests: number;
+  escapes: number;
+  rescues: number;
+  expelled: number;
+  itemsUsed: number;
+  chalkThrown: number;
+  chalkHits: number;
+  misjudges: number;
+  smokes: number;
+  blinds: number;
+  doorsOpened: number;
+  rollCalls: number;
+  radars: number;
+  sleepDarts: number;
+}
 
 interface EndedState {
   winner: 'teacher' | 'prankster';
@@ -19,6 +40,8 @@ interface EndedState {
   score: number;
   targetScore: number;
   durationSec: number;
+  difficulty: DifficultyLevel;
+  stats: MatchStats;
   roster: Array<{ name: string; posture: StudentPosture; caughtCount: number }>;
 }
 
@@ -38,6 +61,13 @@ function exposureColor(suspicion: number): string {
   return 'bg-emerald-500';
 }
 
+const DIFFICULTY_ORDER: readonly DifficultyLevel[] = ['intern', 'homeroom', 'dean'];
+
+/** 成绩单用：任务 id → 中文名（普通任务与特殊任务共用一张表）。 */
+function taskLabel(id: string): string {
+  return TASKS[id]?.name ?? SPECIAL_TASKS[id as keyof typeof SPECIAL_TASKS]?.name ?? id;
+}
+
 const panel =
   'pointer-events-none fixed rounded-md bg-black/60 px-3 py-2 text-white font-mono text-[13px] leading-relaxed';
 
@@ -46,8 +76,10 @@ export default function App() {
   const inputRef = useRef<InputController | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const endedRef = useRef(false);
+  const audioRef = useRef<AudioManager | null>(null);
   const [matchKey, setMatchKey] = useState(0);
   const [role, setRole] = useState<PlayerRole>('prankster');
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>('homeroom');
   const [mode, setMode] = useState<PlayMode>('idle');
   const [canResume, setCanResume] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
@@ -56,16 +88,17 @@ export default function App() {
 
   // 每开一局换一台新引擎；渲染循环只认 engineRef，不用重建渲染器
   useEffect(() => {
-    const engine = new GameEngine({ playerRole: role });
+    const engine = new GameEngine({ playerRole: role, difficulty });
     engineRef.current = engine;
     endedRef.current = false;
     inputRef.current?.resetView(role === 'teacher' ? Math.PI : SEAT_FACING_YAW);
     useHud.setState({
       ...INITIAL_HUD,
       role,
+      difficulty,
       targetScore: engine.match.targetPrankScore,
     });
-  }, [matchKey, role]);
+  }, [matchKey, role, difficulty]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -74,11 +107,13 @@ export default function App() {
     const renderer = new SceneRenderer(canvas, buildColliders(), buildDesks());
     const input = new InputController(canvas);
     inputRef.current = input;
+    const audio = new AudioManager();
+    audioRef.current = audio;
 
     // 仅开发构建暴露调试句柄：浏览器里用真实 DOM 事件驱动引擎做链路验证。
     const isDev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true;
     if (isDev) {
-      (window as unknown as { __zuichade?: unknown }).__zuichade = { engineRef, input };
+      (window as unknown as { __zuichade?: unknown }).__zuichade = { engineRef, input, audioRef };
     }
     input.onPause = () => {
       input.deactivateFallback();
@@ -167,8 +202,114 @@ export default function App() {
           return (ev.studentId === me ? '得手 +' : labelOf(engine, ev.studentId) + ' 得手 +') + ev.score;
         case 'chalk_thrown':
           return teacherMode ? null : '粉笔飞来！';
+        case 'door_open':
+          return '办公室的门开了';
+        case 'chalk_dud':
+          return teacherMode ? '粉笔是坏的——被人调包了！' : '老师这一发粉笔哑火了';
+        case 'note_written':
+          return teacherMode ? null : '纸条写好了，再按 G 传出去';
+        case 'note_passed':
+          return teacherMode ? null : '纸条传到 ' + labelOf(engine, ev.targetId) + ' 手里';
+        case 'note_failed':
+          return teacherMode ? null : '没有能传的队友，纸条作废';
+        case 'chalk_swapped':
+          return teacherMode ? null : '粉笔盒调包成功：老师下一次粉笔哑火';
+        case 'lunch_eaten':
+          return teacherMode ? null : '偷吃老师午饭成功';
+        case 'roll_call': {
+          const seats = ev.studentIds
+            .map((id) => engine.findStudent(id))
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+            .map((x) => '座位 ' + (x.seatIndex + 1));
+          if (teacherMode) {
+            return '点名：' + seats.join('、') + ' 起立' + (ev.exposedIds.length > 0 ? '——有人呛咳暴露！' : '');
+          }
+          return ev.exposedIds.includes(me) ? '你被点名，正在作案呛咳暴露！' : '老师点名了：' + seats.join('、');
+        }
+        case 'radar_on':
+          return teacherMode ? '声源雷达开启 3 秒' : '老师打开了声源雷达——别出声';
+        case 'teacher_sleep':
+          return '老师被麻醉针定住 4 秒';
         default:
           return null;
+      }
+    };
+
+    /**
+     * 事件 → 3D 音效位置（D45）。纯表现层：只读事件，不改任何仿真状态。
+     *
+     * 老师模式**不播放学生作案声**（咬碎 / 纸条 / 午饭 / 调包）：3D 声像会把
+     * 捣蛋学生的方位直接喂给玩家老师，这是 CCTV + 座位号之外的新信息，
+     * 而老师模式的 3000 分标定是在没有这条信息的前提下跑出来的。
+     */
+    const playEventSound = (engine: GameEngine, ev: EngineEvent): void => {
+      const a = audioRef.current;
+      if (!a) return;
+      const teacherMode = engine.match.playerRole === 'teacher';
+      const teacherPos = engine.teacher.position;
+      const studentPos = (id: string) => engine.findStudent(id)?.position ?? teacherPos;
+      switch (ev.type) {
+        case 'bite':
+          if (!teacherMode) a.play('crunch', studentPos(ev.studentId), 0.8);
+          break;
+        case 'chalk_thrown':
+          a.play('chalk', teacherPos);
+          break;
+        case 'eraser_thrown':
+          a.play('eraser', teacherPos);
+          break;
+        case 'student_hit':
+          a.play('chalk_tick', studentPos(ev.studentId));
+          break;
+        case 'arrest':
+          a.play('arrest', studentPos(ev.studentId));
+          break;
+        case 'misjudge':
+          a.play('misjudge', teacherPos);
+          break;
+        case 'escape':
+          a.play('escape', studentPos(ev.studentId));
+          break;
+        case 'smoke':
+          a.play('smoke', ev.position);
+          break;
+        case 'teacher_blind':
+          a.play('flash', teacherPos);
+          break;
+        case 'item_used': {
+          const at = studentPos(ev.studentId);
+          if (ev.item === 'paper_plane') a.play('plane', at);
+          else if (ev.item === 'smoke_grenade') a.play('smoke', at, 0.6);
+          else if (ev.item === 'flashbang') a.play('flash', at, 0.6);
+          else if (ev.item === 'invisible_spray') a.play('spray', at);
+          else if (ev.item === 'sleep_dart') a.play('dart', at);
+          break;
+        }
+        case 'door_open': {
+          const d = engine.doors.find((x) => x.id === ev.doorId);
+          if (d) a.play('door', { x: (d.minX + d.maxX) / 2, y: 1.2, z: (d.minZ + d.maxZ) / 2 });
+          break;
+        }
+        case 'roll_call':
+          a.play('rollcall', teacherPos);
+          break;
+        case 'radar_on':
+          a.play('radar', teacherPos);
+          break;
+        case 'teacher_sleep':
+          a.play('dart', teacherPos);
+          break;
+        case 'note_passed':
+          if (!teacherMode) a.play('note', studentPos(ev.studentId));
+          break;
+        case 'lunch_eaten':
+          if (!teacherMode) a.play('crunch', studentPos(ev.studentId));
+          break;
+        case 'chalk_swapped':
+          if (!teacherMode) a.play('chalk_tick', studentPos(ev.studentId));
+          break;
+        default:
+          break;
       }
     };
 
@@ -188,6 +329,7 @@ export default function App() {
             const s = engine.findStudent(ev.studentId);
             if (s) input.resetView(s.rotationY);
           }
+          playEventSound(engine, ev);
           const text = eventToast(engine, ev);
           if (text) showToast(text);
         }
@@ -199,6 +341,7 @@ export default function App() {
         }
         wasWriting = engine.teacher.isWritingBoard;
 
+        audioRef.current?.setListener(engine.cameraEye(), input.yaw);
         const s = engine.activeStudent;
         const teacherMode = engine.match.playerRole === 'teacher';
         const cctvFeeds = teacherMode
@@ -233,9 +376,13 @@ export default function App() {
             role: st.role,
             npcPose: st.npcPose,
             isActive: !teacherMode && st.id === s.id,
+            invisible: st.invisibleTimer > 0,
           })),
           projectiles: engine.projectiles.active,
           smokes: engine.smokes,
+          doors: engine.doors,
+          radarPings: engine.radarPings,
+          time: engine.time,
           disguisePranksters: teacherMode,
         }, cctvFeeds, now);
 
@@ -250,6 +397,12 @@ export default function App() {
             score: engine.match.prankScore,
             targetScore: engine.match.targetPrankScore,
             durationSec: engine.time,
+            difficulty: engine.match.difficulty,
+            stats: {
+              ...engine.stats,
+              scoreByTask: { ...engine.stats.scoreByTask },
+              tasksDone: { ...engine.stats.tasksDone },
+            },
             roster: engine.pranksters.map((p) => ({
               name: p.name,
               posture: p.posture,
@@ -291,6 +444,16 @@ export default function App() {
               name: ITEMS[id].name,
               left: s.inventory[id] ?? 0,
             })),
+            teacherItems: teacherMode
+              ? TEACHER_ITEM_SLOTS.map((id) => ({
+                  id,
+                  name: TEACHER_ITEMS[id].name,
+                  cooldown: id === 'roll_call' ? engine.teacher.rollCallCooldown : engine.teacher.radarCooldown,
+                }))
+              : [],
+            radarTimer: teacherMode ? engine.teacher.radarTimer : 0,
+            specialTask: teacherMode ? null : engine.specialTask,
+            difficulty: engine.match.difficulty,
             teammates: teacherMode ? [] : engine.pranksters.map((p) => ({
               id: p.id,
               name: p.name,
@@ -333,13 +496,30 @@ export default function App() {
       window.removeEventListener('resize', resize);
       input.dispose();
       renderer.dispose();
+      audio.dispose();
+      audioRef.current = null;
       inputRef.current = null;
     };
   }, []);
 
+  /** 浏览器要求音频必须由用户手势启动：进入教室时 resume。 */
+  const resumeAudio = (): void => {
+    audioRef.current?.resume();
+  };
+
   const enterFallback = (): void => {
+    resumeAudio();
     inputRef.current?.activateFallback();
     setMode('fallback');
+  };
+
+  /** 换难度会重建引擎（等于重开一局）。 */
+  const selectDifficulty = (next: DifficultyLevel): void => {
+    if (next === difficulty) return;
+    setEnded(null);
+    setDifficulty(next);
+    setMode('idle');
+    inputRef.current?.deactivateFallback();
   };
 
   const selectRole = (next: PlayerRole): void => {
@@ -463,8 +643,23 @@ export default function App() {
               {'右键黑板擦 ' + (hud.eraserCooldown <= 0 ? '就绪' : hud.eraserCooldown.toFixed(1) + 's') + ' · 35 体力'}
             </span>
           </div>
+          <div className='mt-2 flex justify-center gap-2'>
+            {hud.teacherItems.map((it, i) => (
+              <div
+                key={it.id}
+                className={'rounded border px-2 py-1 text-[12px] ' + (it.cooldown <= 0 ? 'border-amber-300/60' : 'border-white/15 opacity-50')}
+              >
+                <span className='mr-1 font-semibold'>{i + 1}</span>
+                <span>{it.name}</span>
+                <span className='ml-1 opacity-70'>{it.cooldown <= 0 ? '就绪' : it.cooldown.toFixed(0) + 's'}</span>
+              </div>
+            ))}
+          </div>
+          {hud.radarTimer > 0 && (
+            <div className='mt-1 text-[12px] text-red-300'>{'声源雷达高亮中 ' + hud.radarTimer.toFixed(1) + 's'}</div>
+          )}
           <div className='mt-2 text-[12px] opacity-85'>
-            WASD 移动 · Shift 冲刺 · E 逮捕被击晕者 · 面向黑板按住 R 写板书 · ESC 暂停
+            WASD 移动 · Shift 冲刺 · E 逮捕被击晕者 · 面向黑板按住 R 写板书 · 1 点名册 · 2 声源雷达 · ESC 暂停
           </div>
           <div className='mt-1 text-[11px] text-amber-200/80'>未击晕就按 E 一律误抓：扣 45 体力并僵直 1.5 秒</div>
         </div>
@@ -474,6 +669,21 @@ export default function App() {
         <div className='mt-1 h-2.5 w-full overflow-hidden rounded-full bg-white/20'>
           <div className='h-full bg-sky-500' style={{ width: hud.taskProgress + '%' }} />
         </div>
+
+        {hud.specialTask && (
+          <div className='mt-2 rounded border border-amber-300/40 bg-amber-500/10 px-2 py-1'>
+            <div className='text-[12px] text-amber-200'>{hud.specialTask.name}</div>
+            <div className='text-[12px] opacity-85'>{hud.specialTask.hint}</div>
+            {hud.specialTask.progress > 0 && (
+              <div className='mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/20'>
+                <div
+                  className='h-full bg-amber-400'
+                  style={{ width: Math.min(100, hud.specialTask.progress * 100) + '%' }}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         <div className='mt-2 flex justify-center gap-2'>
           {hud.items.map((it, i) => (
@@ -547,38 +757,142 @@ export default function App() {
       )}
 
       {ended && (
-        <div className='fixed inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-[15px] text-white'>
-          <div className='text-2xl font-semibold'>
-            {ended.winner === 'prankster' ? '捣蛋学生获胜' : '老师获胜'}
-          </div>
-          <div>{ended.reason}</div>
-          <div>
-            {'捣蛋分 ' + ended.score + ' / ' + ended.targetScore + ' · 用时 ' + ended.durationSec.toFixed(0) + 's'}
-          </div>
-          <div className='rounded bg-white/10 px-4 py-2 font-mono text-[13px]'>
-            {ended.roster.map((r) => (
-              <div key={r.name}>
-                {r.name + '：' + POSTURE_LABEL[r.posture] + ' · 被抓 ' + r.caughtCount + ' 次'}
+        <div className='fixed inset-0 flex items-center justify-center bg-black/70 text-[14px] text-white'>
+          <div className='max-h-[88vh] w-[560px] max-w-[92vw] overflow-y-auto rounded-lg bg-neutral-900/95 p-5 shadow-xl'>
+            <div className='text-2xl font-semibold'>
+              {ended.winner === 'prankster' ? '捣蛋学生获胜' : '老师获胜'}
+            </div>
+            <div className='mt-1 opacity-85'>{ended.reason}</div>
+            <div className='mt-1 font-mono text-[13px]'>
+              {'难度 ' +
+                TEACHERS[ended.difficulty].name +
+                ' · 捣蛋分 ' +
+                ended.score +
+                ' / ' +
+                ended.targetScore +
+                ' · 用时 ' +
+                ended.durationSec.toFixed(0) +
+                's'}
+            </div>
+
+            <div className='mt-4 text-[13px] font-semibold opacity-80'>作案明细</div>
+            <table className='mt-1 w-full font-mono text-[13px]'>
+              <thead>
+                <tr className='text-left opacity-60'>
+                  <th className='py-0.5 font-normal'>任务</th>
+                  <th className='py-0.5 text-right font-normal'>次数</th>
+                  <th className='py-0.5 text-right font-normal'>得分</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.keys(ended.stats.tasksDone).length === 0 && (
+                  <tr>
+                    <td colSpan={3} className='py-1 opacity-50'>
+                      这一局没有人得手
+                    </td>
+                  </tr>
+                )}
+                {Object.keys(ended.stats.tasksDone).map((id) => (
+                  <tr key={id}>
+                    <td className='py-0.5'>{taskLabel(id)}</td>
+                    <td className='py-0.5 text-right'>{ended.stats.tasksDone[id]}</td>
+                    <td className='py-0.5 text-right'>{ended.stats.scoreByTask[id] ?? 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div className='mt-4 text-[13px] font-semibold opacity-80'>过程统计</div>
+            <div className='mt-1 grid grid-cols-2 gap-x-8 gap-y-0.5 font-mono text-[13px]'>
+              <div className='flex justify-between'>
+                <span>抓捕</span>
+                <span>{ended.stats.arrests}</span>
               </div>
-            ))}
+              <div className='flex justify-between'>
+                <span>开溜</span>
+                <span>{ended.stats.escapes}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>解救</span>
+                <span>{ended.stats.rescues}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>退场</span>
+                <span>{ended.stats.expelled}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>道具使用</span>
+                <span>{ended.stats.itemsUsed}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>烟雾 / 致盲</span>
+                <span>{ended.stats.smokes + ' / ' + ended.stats.blinds}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>麻醉针</span>
+                <span>{ended.stats.sleepDarts}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>开门</span>
+                <span>{ended.stats.doorsOpened}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>粉笔出手 / 命中</span>
+                <span>{ended.stats.chalkThrown + ' / ' + ended.stats.chalkHits}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>误抓</span>
+                <span>{ended.stats.misjudges}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>点名册</span>
+                <span>{ended.stats.rollCalls}</span>
+              </div>
+              <div className='flex justify-between'>
+                <span>声源雷达</span>
+                <span>{ended.stats.radars}</span>
+              </div>
+            </div>
+
+            <div className='mt-4 text-[13px] font-semibold opacity-80'>捣蛋小队</div>
+            <div className='mt-1 rounded bg-white/10 px-3 py-2 font-mono text-[13px]'>
+              {ended.roster.map((r) => (
+                <div key={r.name}>
+                  {r.name + '：' + POSTURE_LABEL[r.posture] + ' · 被抓 ' + r.caughtCount + ' 次'}
+                </div>
+              ))}
+            </div>
+
+            <button
+              type='button'
+              onClick={restart}
+              className='mt-4 cursor-pointer rounded-md border-none bg-sky-600 px-6 py-2.5 text-base text-white'
+            >
+              再来一局
+            </button>
           </div>
-          <button
-            type='button'
-            onClick={restart}
-            className='cursor-pointer rounded-md border-none bg-sky-600 px-6 py-2.5 text-base text-white'
-          >
-            再来一局
-          </button>
         </div>
       )}
 
       {!ended && mode === 'idle' && (
         <div className='fixed inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-[15px] text-white'>
-          <div className='text-xl font-semibold'>我带过的最差一届 · Slice 3</div>
+          <div className='text-xl font-semibold'>我带过的最差一届 · v1.0</div>
           <div className='max-w-xl text-center text-[13px] opacity-85'>
             {role === 'teacher'
               ? '目标：阻止 4 名 AI 捣蛋学生在下课前拿到 ' + hud.targetScore + ' 分。观察人群、监控可疑座位、避免误抓，并按时写板书恢复体力。'
               : '目标：下课前团队攒够 ' + hud.targetScore + ' 捣蛋分。你是 4 名捣蛋学生之一，另外 3 名是 AI 队友——光靠他们不够，你必须自己出力。'}
+          </div>
+          <div className='flex gap-2'>
+            {DIFFICULTY_ORDER.map((d) => (
+              <button
+                key={d}
+                type='button'
+                onClick={() => selectDifficulty(d)}
+                className={'cursor-pointer rounded-md border px-3 py-1.5 text-[13px] ' + (difficulty === d ? 'border-emerald-300 bg-emerald-700 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
+              >
+                {TEACHERS[d].name}
+              </button>
+            ))}
           </div>
           <div className='flex gap-2'>
             <button
@@ -597,12 +911,15 @@ export default function App() {
             </button>
           </div>
           {hud.timeRemaining < 239.9 && (
-            <div className='text-[12px] text-amber-300'>切换阵营会放弃当前对局并重新开课</div>
+            <div className='text-[12px] text-amber-300'>切换阵营或难度会放弃当前对局并重新开课</div>
           )}
           <button
             type='button'
             disabled={!canResume}
-            onClick={() => inputRef.current?.requestLock()}
+            onClick={() => {
+              resumeAudio();
+              inputRef.current?.requestLock();
+            }}
             className={'rounded-md border-none px-6 py-2.5 text-base text-white ' + (canResume ? 'cursor-pointer bg-sky-600' : 'cursor-not-allowed bg-neutral-600')}
           >
             {canResume ? (role === 'teacher' ? '点击进入教室（老师）' : '点击进入教室（学生）') : '请稍候…'}
@@ -616,8 +933,8 @@ export default function App() {
           </button>
           <div className='max-w-2xl text-center text-[13px] opacity-85'>
             {role === 'teacher'
-              ? 'WASD 移动 · Shift 冲刺 · 左键粉笔 · 右键黑板擦 · E 逮捕被击晕者 · 面向黑板按住 R 板书 · ESC 暂停'
-              : 'WASD 移动 · F 落座/起身 · C 匍匐/起身 · Q 微探头 · E 偷吃/开溜/拍肩救人 · 右键记笔记 · Tab 切人 · 1/2/3 道具 · ESC 暂停'}
+              ? 'WASD 移动 · Shift 冲刺 · 左键粉笔 · 右键黑板擦 · E 逮捕被击晕者 · 面向黑板按住 R 板书 · 1 点名册 · 2 声源雷达 · ESC 暂停'
+              : 'WASD 移动 · F 落座/起身 · C 匍匐/起身 · Q 微探头 · E 偷吃/开溜/拍肩救人 · 右键记笔记 · Tab 切人 · G 写/传纸条 · 1~5 道具 · ESC 暂停'}
           </div>
         </div>
       )}

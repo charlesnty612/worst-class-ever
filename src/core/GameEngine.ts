@@ -160,7 +160,9 @@ export function isFreePosture(p: StudentEntity['posture']): boolean {
   return p === 'seated' || p === 'walking' || p === 'crawling';
 }
 
-const PRANKSTER_NAMES = ['你', '阿强', '小胖', '皮皮'];
+// 名字是实体属性，不是 UI 代词：老师模式下四名捣蛋学生全是 AI，
+// 第一个若叫「你」，成绩单名册会出现「你：端坐」这种指代错乱（2026-12-09 浏览器验收发现）。
+const PRANKSTER_NAMES = ['大壮', '阿强', '小胖', '皮皮'];
 const STUN_SECONDS = 2.5;
 
 function makeStudent(

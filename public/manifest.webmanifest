@@ -1,0 +1,16 @@
+{
+  "name": "我带过的最差一届",
+  "short_name": "最差一届",
+  "description": "课堂潜行恶作剧：扮演捣蛋学生或严厉老师，在下课前攒够捣蛋分。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

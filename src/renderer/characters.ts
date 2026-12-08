@@ -14,6 +14,8 @@ export interface StudentView {
   npcPose: NpcPose;
   /** 玩家当前控制的角色：第一人称，不画身体 */
   isActive: boolean;
+  /** 隐身喷雾生效中：画成半透明幽灵（感知层已判定老师看不见） */
+  invisible: boolean;
 }
 
 const SKIN_TONES = [0xf2c9a5, 0xe8b98f, 0xd9a37c, 0xf5d3b3];
@@ -52,14 +54,21 @@ export interface StudentParts {
  * 学生部件：躯干 / 头 / 头发 / 手臂 / 腿 / 鞋，6 个 InstancedMesh 画完整个教室的人。
  * 几何都是单位尺寸，靠每帧矩阵缩放成对应姿态；圆角半径是相对值，缩放后略有变形但可接受。
  */
-export function createStudentParts(scene: THREE.Scene, pool: number): StudentParts {
+export function createStudentParts(scene: THREE.Scene, pool: number, opacity = 1): StudentParts {
   const owned: Array<{ dispose(): void }> = [];
   const own = <T extends { dispose(): void }>(x: T): T => {
     owned.push(x);
     return x;
   };
   const make = (geo: THREE.BufferGeometry, count: number, roughness = 0.82): THREE.InstancedMesh => {
-    const mesh = new THREE.InstancedMesh(own(geo), own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness })), count);
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness });
+    if (opacity < 1) {
+      // 隐身幽灵：半透明且不写深度，否则会互相遮挡出硬边
+      material.transparent = true;
+      material.opacity = opacity;
+      material.depthWrite = false;
+    }
+    const mesh = new THREE.InstancedMesh(own(geo), own(material), count);
     mesh.count = 0;
     mesh.frustumCulled = false; // 实例位置每帧都变，包围球不维护
     mesh.castShadow = true;

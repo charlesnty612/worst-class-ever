@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ItemId, StudentPosture } from '../types/game';
+import type { DifficultyLevel, ItemId, StudentPosture, TeacherItemId } from '../types/game';
 
 export interface TeammateHud {
   id: string;
@@ -15,6 +15,20 @@ export interface ItemHud {
   id: ItemId;
   name: string;
   left: number;
+}
+
+export interface TeacherItemHud {
+  id: TeacherItemId;
+  name: string;
+  /** 剩余冷却秒数；0 = 可用 */
+  cooldown: number;
+}
+
+/** 特殊任务（纸条 / 粉笔盒调包 / 偷午饭）的当前提示。 */
+export interface SpecialTaskHud {
+  name: string;
+  progress: number;
+  hint: string;
 }
 
 export interface FlaggedSeatHud {
@@ -41,6 +55,12 @@ export interface HudState {
   caughtCount: number;
   activeName: string;
   items: ItemHud[];
+  /** 老师道具槽（1 / 2 键） */
+  teacherItems: TeacherItemHud[];
+  /** 雷达高亮剩余秒数 */
+  radarTimer: number;
+  specialTask: SpecialTaskHud | null;
+  difficulty: DifficultyLevel;
   teammates: TeammateHud[];
   /** 距板书硬约束超时的剩余秒数 */
   boardDutyRemaining: number;
@@ -75,6 +95,10 @@ export const INITIAL_HUD: HudState = {
   caughtCount: 0,
   activeName: '你',
   items: [],
+  teacherItems: [],
+  radarTimer: 0,
+  specialTask: null,
+  difficulty: 'homeroom',
   teammates: [],
   boardDutyRemaining: 35,
   boardWriteProgress: 0,

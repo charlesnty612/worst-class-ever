@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import { CCTV } from '../data/teachers';
 import { buildClassroom } from './ClassroomBuilder';
+import { buildOffice, type OfficeView } from './OfficeBuilder';
 import { buildDesks } from './DeskInstancer';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type {
   ColliderBox,
   DeskDef,
+  DoorEntity,
   ProjectileEntity,
   ProjectileType,
+  RadarPing,
   SmokeZone,
   Vec3,
 } from '../types/game';
@@ -38,6 +41,12 @@ export interface SceneView {
   disguisePranksters: boolean;
   projectiles: readonly ProjectileEntity[];
   smokes: readonly SmokeZone[];
+  /** 办公室两扇门的开合状态（驱动门扇角度） */
+  doors: readonly DoorEntity[];
+  /** 声源雷达捕捉到的声波（画成地面扩散圆环） */
+  radarPings: readonly RadarPing[];
+  /** 引擎时间（秒），用来算圆环年龄 */
+  time: number;
 }
 
 export interface CctvFeedView {
@@ -48,6 +57,10 @@ export interface CctvFeedView {
 
 const PROJECTILE_POOL = 24;
 const SMOKE_POOL = 6;
+/** 隐身幽灵实例上限（隐身喷雾每局每人 1 次，同时生效的人不会多） */
+const GHOST_POOL = 8;
+/** 雷达圆环池 */
+const RING_POOL = 8;
 /** 学生实例上限：36 个座位 */
 const STUDENT_POOL = 40;
 
@@ -73,6 +86,9 @@ export class SceneRenderer {
   private readonly teacherGroup = new THREE.Group();
   private readonly teacherArm: THREE.Mesh;
   private readonly studentParts: StudentParts;
+  private readonly ghostParts: StudentParts;
+  private readonly office: OfficeView;
+  private readonly radarRings: THREE.Mesh[] = [];
   private readonly projectileMeshes: THREE.Mesh[] = [];
   private readonly projectileKit: ProjectileKit;
   private readonly smokePuffs: SmokePuffs;
@@ -157,6 +173,33 @@ export class SceneRenderer {
     // 学生：6 个 InstancedMesh（躯干 / 头 / 头发 / 手臂 / 腿 / 鞋）画完整个教室的人
     this.studentParts = createStudentParts(this.scene, STUDENT_POOL);
     this.disposables.push(this.studentParts);
+    // 隐身中的学生单独一组半透明实例（同一个 InstancedMesh 没法逐实例改透明度）
+    this.ghostParts = createStudentParts(this.scene, GHOST_POOL, 0.35);
+    this.disposables.push(this.ghostParts);
+
+    // 办公室：房间内部 + 两扇门扇
+    this.office = buildOffice(this.scene);
+    this.disposables.push(this.office);
+
+    // 声源雷达圆环：贴地扩散的红色圆环
+    const ringGeo = new THREE.RingGeometry(0.9, 1, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    this.disposables.push(ringGeo);
+    for (let i = 0; i < RING_POOL; i++) {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xff4d4d,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.visible = false;
+      ring.renderOrder = 4;
+      this.disposables.push(ringMat);
+      this.radarRings.push(ring);
+      this.scene.add(ring);
+    }
 
     // 抛射物：每种道具一个专属几何 + 材质，池子里的网格按帧换 geometry / material。
     this.projectileKit = createProjectileKit();
@@ -278,7 +321,28 @@ export class SceneRenderer {
     this.teacherArm.rotation.x = t.isWritingBoard ? -2.1 : 0;
     this.teacherArm.position.y = t.isWritingBoard ? 1.42 : 1.2;
 
-    updateStudentParts(this.studentParts, view.students, view.disguisePranksters, STUDENT_POOL);
+    // 隐身的进幽灵组，其余照常
+    const solid = view.students.filter((s) => !s.invisible);
+    const ghosts = view.students.filter((s) => s.invisible);
+    updateStudentParts(this.studentParts, solid, view.disguisePranksters, STUDENT_POOL);
+    updateStudentParts(this.ghostParts, ghosts, view.disguisePranksters, GHOST_POOL);
+
+    this.office.update(view.doors);
+
+    for (let i = 0; i < this.radarRings.length; i++) {
+      const ring = this.radarRings[i];
+      const ping = view.radarPings[i];
+      if (!ping) {
+        ring.visible = false;
+        continue;
+      }
+      const age = Math.max(0, view.time - ping.time);
+      const grow = Math.min(1, age / 0.5);
+      ring.position.set(ping.position.x, ping.position.y + 0.03, ping.position.z);
+      ring.scale.setScalar(Math.max(0.05, ping.radius * grow));
+      (ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.75 * (1 - age / 1.2));
+      ring.visible = true;
+    }
 
     for (let i = 0; i < this.projectileMeshes.length; i++) {
       const mesh = this.projectileMeshes[i];
