@@ -295,3 +295,34 @@ export function bookCoverTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 93, 256, 3);
   return finish(c);
 }
+
+/**
+ * 烟团：软边径向渐变 + 若干偏心团块，做出「一团粉笔灰」而不是一颗玻璃球。
+ * 所有团块的外沿都必须收在画布内（中心偏移 + 半径 <= 0.5 * size），
+ * 否则 Sprite 会出现方形硬边。
+ */
+export function smokePuffTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const [c, ctx] = canvas(size, size);
+  const r = rnd(41);
+  ctx.clearRect(0, 0, size, size);
+  const blob = (cx: number, cy: number, rad: number, alpha: number): void => {
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    g.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+    g.addColorStop(0.55, `rgba(255, 255, 255, ${alpha * 0.45})`);
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  };
+  blob(size / 2, size / 2, size * 0.48, 0.55);
+  for (let i = 0; i < 9; i++) {
+    const a = r() * Math.PI * 2;
+    const d = r() * size * 0.13;
+    blob(size / 2 + Math.cos(a) * d, size / 2 + Math.sin(a) * d, size * (0.18 + r() * 0.16), 0.28);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}

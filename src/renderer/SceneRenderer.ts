@@ -17,6 +17,8 @@ import {
   type StudentParts,
   type StudentView,
 } from './characters';
+import { createProjectileKit, createSmokePuffs, type ProjectileKit, type SmokePuffs } from './effects';
+import { createPostFx, type PostFx } from './postfx';
 
 export type { StudentView };
 
@@ -49,14 +51,18 @@ const SMOKE_POOL = 6;
 /** 学生实例上限：36 个座位 */
 const STUDENT_POOL = 40;
 
-const PROJECTILE_STYLE: Record<ProjectileType, { color: number; scale: number }> = {
-  chalk: { color: 0xffffff, scale: 0.045 },
-  eraser: { color: 0x4a6fa5, scale: 0.11 },
-  paper_plane: { color: 0xf5f5f5, scale: 0.09 },
-  smoke_grenade: { color: 0x9aa0a6, scale: 0.07 },
-  flashbang: { color: 0xffe066, scale: 0.07 },
-  sleep_dart: { color: 0x7ee081, scale: 0.05 },
+/** 抛射物统一缩放（几何本身是单位尺寸，前进方向 +Y）。颜色与形状在 effects.ts 的 kit 里。 */
+const PROJECTILE_SCALE: Record<ProjectileType, number> = {
+  chalk: 0.03,
+  eraser: 0.055,
+  paper_plane: 0.09,
+  smoke_grenade: 0.06,
+  flashbang: 0.06,
+  sleep_dart: 0.05,
 };
+
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const vDir = new THREE.Vector3();
 
 export class SceneRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -67,8 +73,9 @@ export class SceneRenderer {
   private readonly teacherArm: THREE.Mesh;
   private readonly studentParts: StudentParts;
   private readonly projectileMeshes: THREE.Mesh[] = [];
-  private readonly projectileMats = new Map<ProjectileType, THREE.MeshBasicMaterial>();
-  private readonly smokeMeshes: THREE.Mesh[] = [];
+  private readonly projectileKit: ProjectileKit;
+  private readonly smokePuffs: SmokePuffs;
+  private readonly postFx: PostFx;
   private readonly disposables: Array<{ dispose(): void }> = [];
   private readonly cctvCamera = new THREE.PerspectiveCamera(CCTV.verticalFovDeg, CCTV.width / CCTV.height, 0.06, 60);
   private readonly cctvTarget = new THREE.WebGLRenderTarget(CCTV.width, CCTV.height, {
@@ -150,31 +157,24 @@ export class SceneRenderer {
     this.studentParts = createStudentParts(this.scene, STUDENT_POOL);
     this.disposables.push(this.studentParts);
 
-    const projGeo = new THREE.SphereGeometry(1, 8, 6);
-    this.disposables.push(projGeo);
+    // 抛射物：每种道具一个专属几何 + 材质，池子里的网格按帧换 geometry / material。
+    this.projectileKit = createProjectileKit();
+    this.disposables.push(this.projectileKit);
     for (let i = 0; i < PROJECTILE_POOL; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      this.disposables.push(mat);
-      const m = new THREE.Mesh(projGeo, mat);
+      const m = new THREE.Mesh(this.projectileKit.geometries.chalk, this.projectileKit.materials.chalk);
       m.visible = false;
+      m.castShadow = true;
       this.projectileMeshes.push(m);
       this.scene.add(m);
     }
 
-    const smokeGeo = new THREE.SphereGeometry(1, 16, 12);
-    const smokeMat = new THREE.MeshBasicMaterial({
-      color: 0xd8d8d8,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-    });
-    this.disposables.push(smokeGeo, smokeMat);
-    for (let i = 0; i < SMOKE_POOL; i++) {
-      const m = new THREE.Mesh(smokeGeo, smokeMat);
-      m.visible = false;
-      this.smokeMeshes.push(m);
-      this.scene.add(m);
-    }
+    // 烟雾：软边烟团簇（旧的单个半透明白球硬边、糊满整屏，已废弃）。
+    this.smokePuffs = createSmokePuffs(this.scene, SMOKE_POOL);
+    this.disposables.push(this.smokePuffs);
+
+    // 后处理：泛光 + 暗角 + 暖色校色，ACES 与 sRGB 交给 OutputPass。
+    this.postFx = createPostFx(this.renderer, this.scene, this.camera);
+    this.disposables.push(this.postFx);
   }
 
   /**
@@ -224,6 +224,7 @@ export class SceneRenderer {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / Math.max(height, 1);
     this.camera.updateProjectionMatrix();
+    this.postFx.setSize(width, height);
   }
 
   private renderCctv(feeds: readonly CctvFeedView[], nowMs: number): void {
@@ -282,34 +283,22 @@ export class SceneRenderer {
       const mesh = this.projectileMeshes[i];
       const p = view.projectiles[i];
       if (p && p.active) {
-        const style = PROJECTILE_STYLE[p.type];
-        let mat = this.projectileMats.get(p.type);
-        if (!mat) {
-          mat = mesh.material as THREE.MeshBasicMaterial;
-          this.projectileMats.set(p.type, mat);
-        }
-        (mesh.material as THREE.MeshBasicMaterial).color.setHex(style.color);
-        mesh.scale.setScalar(style.scale);
-        mesh.visible = true;
+        mesh.geometry = this.projectileKit.geometries[p.type];
+        mesh.material = this.projectileKit.materials[p.type];
+        mesh.scale.setScalar(PROJECTILE_SCALE[p.type]);
         mesh.position.set(p.position.x, p.position.y, p.position.z);
-      } else {
-        mesh.visible = false;
-      }
-    }
-
-    for (let i = 0; i < this.smokeMeshes.length; i++) {
-      const mesh = this.smokeMeshes[i];
-      const s = view.smokes[i];
-      if (s && s.remainingTime > 0) {
+        // 所有抛射物几何的前进方向都是 +Y，对齐速度方向
+        vDir.set(p.velocity.x, p.velocity.y, p.velocity.z);
+        if (vDir.lengthSq() > 1e-6) mesh.quaternion.setFromUnitVectors(UP_AXIS, vDir.normalize());
         mesh.visible = true;
-        mesh.position.set(s.position.x, s.position.y + 1.0, s.position.z);
-        mesh.scale.setScalar(s.radius);
       } else {
         mesh.visible = false;
       }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.smokePuffs.update(view.smokes, nowMs / 1000);
+
+    this.postFx.render(this.scene, this.camera);
     if (cctvFeeds.length > 0) this.renderCctv(cctvFeeds, nowMs);
   }
 
