@@ -270,3 +270,28 @@ export function woodTexture(base: string, dark: string, repeatX = 1, repeatY = 1
   ctx.globalAlpha = 1;
   return finish(c, repeatX, repeatY);
 }
+
+/**
+ * 课本封面 / 书脊：灰底（会被 instanceColor 染成书皮颜色）+ 书名条 + 装饰圆。
+ * 底色刻意比书名条暗一档，染色后书名条仍能读出来。
+ */
+export function bookCoverTexture(): THREE.CanvasTexture {
+  const [c, ctx] = canvas(256, 96);
+  ctx.fillStyle = '#c4c4c4';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+  ctx.fillRect(0, 0, 14, 96);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(40, 24, 112, 48);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+  ctx.fillRect(52, 38, 62, 7);
+  ctx.fillRect(52, 54, 88, 5);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.beginPath();
+  ctx.arc(206, 48, 20, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+  ctx.fillRect(0, 0, 256, 3);
+  ctx.fillRect(0, 93, 256, 3);
+  return finish(c);
+}

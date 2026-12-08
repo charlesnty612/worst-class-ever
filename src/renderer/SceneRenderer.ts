@@ -135,7 +135,8 @@ export class SceneRenderer {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // three 0.187 已移除 PCFSoftShadowMap（会告警并静默降级），直接用 PCFShadowMap。
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.scene.background = new THREE.Color(0x9cc4e4);
@@ -155,7 +156,7 @@ export class SceneRenderer {
     // 天空 / 地面半球光：室内漫反射的底色。
     this.scene.add(new THREE.HemisphereLight(0xfff6e8, 0x9a8f80, 1.0));
     // 太阳从外墙窗户方向斜射进来：桌椅和人会在地板上投下软阴影。
-    const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.5);
     sun.position.set(15, 12, 5.5);
     sun.target.position.set(5, 0, 6);
     sun.castShadow = true;
@@ -168,14 +169,20 @@ export class SceneRenderer {
     sun.shadow.camera.far = 40;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
+    // 改过 left/right/top/bottom/near/far 之后必须重建投影矩阵，否则阴影范围仍是默认 ±5。
+    sun.shadow.camera.updateProjectionMatrix();
     this.scene.add(sun, sun.target);
     // 天花板灯的补光：让背光面不至于死黑。
-    const fill = new THREE.PointLight(0xfff3e0, 30, 18, 1.8);
+    const fill = new THREE.PointLight(0xfff3e0, 8, 18, 1.8);
     fill.position.set(5.1, 2.7, 6);
     this.scene.add(fill);
+    // 黑板灯：前墙背对太阳，没有这盏灯黑板和讲台会一直发暗。
+    const boardLight = new THREE.PointLight(0xfff6e6, 12, 9, 1.6);
+    boardLight.position.set(5.1, 2.55, 1.3);
+    this.scene.add(boardLight);
 
     this.disposables.push({ dispose: buildClassroom(this.scene, colliders) });
-    buildDesks(this.scene, desks);
+    this.disposables.push({ dispose: buildDesks(this.scene, desks) });
 
     this.teacherArm = this.buildTeacher();
     this.scene.add(this.teacherGroup);

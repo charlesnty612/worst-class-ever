@@ -156,7 +156,8 @@ export function buildClassroom(scene: THREE.Scene, colliders: readonly ColliderB
   wainscotAlongX(ROOM.maxZ - WAINSCOT_T / 2, CORRIDOR.minX, CORRIDOR.maxX);
 
   // ---------- 天花板与灯具 ----------
-  const ceilMat = mat(0xf7f5ef, 0.95);
+  // 天花板朝下，太阳光打不到背面：靠自发光模拟日光灯照亮，否则会变成一片暗灰。
+  const ceilMat = mat(0xf7f5ef, 0.95, { emissive: 0xfff8ee, emissiveIntensity: 0.5 });
   const ceilRoom = new THREE.Mesh(own(new THREE.PlaneGeometry(roomW, roomD)), ceilMat);
   ceilRoom.rotation.x = Math.PI / 2;
   ceilRoom.position.set(roomCX, WALL_HEIGHT, roomCZ);
@@ -185,12 +186,12 @@ export function buildClassroom(scene: THREE.Scene, colliders: readonly ColliderB
   const frameMat = mat(0xf6f4ee, 0.6);
   const glassMat = own(
     new THREE.MeshStandardMaterial({
-      color: 0xd9f1ff,
-      emissive: 0xbfe6ff,
-      emissiveIntensity: 1.15,
+      color: 0xcfe9ff,
+      emissive: 0x8fc8f5,
+      emissiveIntensity: 0.95,
       roughness: 0.15,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.86,
     }),
   );
   const sillMat = mat(0xe9e4d8, 0.7);
