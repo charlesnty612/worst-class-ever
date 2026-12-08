@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildColliders, buildDesks, SEAT_FACING_YAW } from './data/maps';
 import { BOARD_DUTY, TEACHER_MODE } from './data/teachers';
-import { ITEMS, ITEM_SLOTS } from './data/items';
+import { ITEMS, ITEM_SLOTS, itemName } from './data/items';
 import { DEFAULT_CONFIG, GameEngine, isFreePosture } from './core/GameEngine';
 import { isEscapeWindowOpen } from './core/DetentionSystem';
 import { CctvSystem } from './core/CctvSystem';
@@ -149,9 +149,9 @@ export default function App() {
         case 'switch_denied':
           return '没有可切换的自由队友';
         case 'item_used':
-          return teacherMode ? null : '扔出 ' + ITEMS[ev.item].name;
+          return teacherMode ? null : '扔出 ' + itemName(ev.item);
         case 'item_empty':
-          return teacherMode ? null : ITEMS[ev.item].name + ' 用完了';
+          return teacherMode ? null : itemName(ev.item) + ' 用完了';
         case 'smoke':
           return '烟雾弹起效：视线被挡住';
         case 'teacher_blind':

@@ -59,6 +59,7 @@ const PROJECTILE_SCALE: Record<ProjectileType, number> = {
   smoke_grenade: 0.06,
   flashbang: 0.06,
   sleep_dart: 0.05,
+  note: 0.06,
 };
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);

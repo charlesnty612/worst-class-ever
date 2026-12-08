@@ -90,7 +90,13 @@ export class TaskSystem {
       s.lastPrankEndTime = this.world.time;
       st.wasDoing = false;
       this.world.addScore(task.score);
-      this.world.pushEvent({ type: 'task_done', score: task.score, studentId: s.id, time: this.world.time });
+      this.world.pushEvent({
+        type: 'task_done',
+        taskId: task.id,
+        score: task.score,
+        studentId: s.id,
+        time: this.world.time,
+      });
     }
     s.taskProgress = (st.seconds / task.durationSec) * 100;
   }

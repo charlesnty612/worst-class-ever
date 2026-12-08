@@ -126,6 +126,7 @@ export function createProjectileKit(): ProjectileKit {
     smoke_grenade: new THREE.SphereGeometry(1, 14, 10),
     flashbang: new THREE.SphereGeometry(1, 14, 10),
     sleep_dart: new THREE.CylinderGeometry(0.22, 0.22, 5, 6),
+    note: new RoundedBoxGeometry(1.6, 2.4, 0.2, 2, 0.05),
   };
   const std = (color: number, roughness = 0.6): THREE.MeshStandardMaterial =>
     new THREE.MeshStandardMaterial({ color, roughness });
@@ -142,6 +143,7 @@ export function createProjectileKit(): ProjectileKit {
       roughness: 0.4,
     }),
     sleep_dart: std(0x7ee081, 0.5),
+    note: std(0xfffbe8, 0.85),
   };
   return {
     geometries,

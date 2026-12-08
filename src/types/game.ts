@@ -18,7 +18,11 @@ export type StudentPosture =
 /** NPC 同学的低成本姿态循环（方案 §4.3）：纯表现层，不影响仿真。 */
 export type NpcPose = 'writing' | 'looking' | 'chin' | 'stretch';
 
-export type ItemId = 'paper_plane' | 'smoke_grenade' | 'flashbang';
+/** 学生道具（1~5 键）。 */
+export type StudentItemId = 'paper_plane' | 'smoke_grenade' | 'flashbang' | 'invisible_spray' | 'sleep_dart';
+/** 老师道具（1~2 键，只给玩家老师，D44）。 */
+export type TeacherItemId = 'roll_call' | 'sound_radar';
+export type ItemId = StudentItemId | TeacherItemId;
 
 export interface Vec3 {
   x: number;
@@ -33,7 +37,7 @@ export interface ColliderBox {
   blocksStanding: boolean;
   blocksCrawling: boolean;
   blocksVision: boolean;
-  tag: 'wall' | 'desk_top' | 'desk_leg' | 'desk_panel' | 'book_pile' | 'door';
+  tag: 'wall' | 'desk_top' | 'desk_leg' | 'desk_panel' | 'book_pile' | 'door' | 'furniture';
 }
 
 export interface FloorRegion {
@@ -78,7 +82,8 @@ export type ProjectileType =
   | 'paper_plane'
   | 'smoke_grenade'
   | 'flashbang'
-  | 'sleep_dart';
+  | 'sleep_dart'
+  | 'note';
 
 export interface ProjectileEntity {
   id: string;
@@ -105,8 +110,33 @@ export interface SoundEvent {
   position: Vec3;
   radius: number;
   loudness: number;
-  tag: 'snack' | 'phone' | 'footstep' | 'decoy' | 'detention_escape' | 'chalk';
+  tag: 'snack' | 'phone' | 'footstep' | 'decoy' | 'detention_escape' | 'chalk' | 'door' | 'cough' | 'note';
   timestamp: number;
+}
+
+/** 声源雷达捕捉到的一次声波（老师道具，3 秒内有效）。 */
+export interface RadarPing {
+  position: Vec3;
+  radius: number;
+  time: number;
+}
+
+/**
+ * 门实体（D41）。办公室两扇门默认关闭：关闭时挡站立 / 匍匐 / 视线。
+ * 任何角色靠近自动开启，2 秒无人靠近自动关闭。
+ */
+export interface DoorEntity {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** 0 = 全关，1 = 全开（纯表现用；逻辑开合看 isOpen） */
+  open: number;
+  /** 逻辑上是否已放行（true 时不参与碰撞与视线遮挡） */
+  isOpen: boolean;
+  /** 距离上一个靠近的角色过去了多久 */
+  idle: number;
 }
 
 export interface StudentEntity {
@@ -167,6 +197,12 @@ export interface TeacherEntity {
   rageSpeedTimer: number;
   /** 追捕 / 押送的目标学生 id */
   targetId: string | null;
+  /** 随机点名册冷却（老师道具） */
+  rollCallCooldown: number;
+  /** 声源定位雷达冷却 */
+  radarCooldown: number;
+  /** 雷达高亮剩余秒数 */
+  radarTimer: number;
 }
 
 export interface MatchState {
@@ -221,5 +257,15 @@ export type EngineEvent =
   | { type: 'smoke'; position: Vec3; radius: number; time: number }
   | { type: 'teacher_blind'; time: number }
   | { type: 'bite'; studentId: string; time: number }
-  | { type: 'task_done'; score: number; studentId: string; time: number }
+  | { type: 'task_done'; taskId: string; score: number; studentId: string; time: number }
+  | { type: 'door_open'; doorId: string; time: number }
+  | { type: 'chalk_dud'; time: number }
+  | { type: 'note_written'; studentId: string; time: number }
+  | { type: 'note_passed'; studentId: string; targetId: string; time: number }
+  | { type: 'note_failed'; studentId: string; time: number }
+  | { type: 'chalk_swapped'; studentId: string; time: number }
+  | { type: 'lunch_eaten'; studentId: string; time: number }
+  | { type: 'roll_call'; studentIds: string[]; exposedIds: string[]; time: number }
+  | { type: 'radar_on'; time: number }
+  | { type: 'teacher_sleep'; time: number }
   | { type: 'match_end'; winner: 'teacher' | 'prankster'; reason: string; time: number };

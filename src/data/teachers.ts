@@ -68,6 +68,21 @@ export const CCTV_CAMERAS: readonly { id: string; position: { x: number; y: numb
   { id: 'cam_back_right', position: { x: 9.65, y: 2.6, z: 11.3 }, lookAt: { x: 9.65, y: 0.6, z: 4.0 } },
 ];
 
+/**
+ * AI 老师办公室巡逻（D42）。
+ * 每次进入巡逻状态时按概率改走办公室回路；随机数走独立流，不消耗课堂节拍的 rng。
+ */
+export const TEACHER_AI = {
+  officePatrolProb: 0.35,
+  /** 走廊 → 门 A → 办公室 → 门 B → 教室后过道 */
+  officeLoop: [
+    { x: -1.25, y: 0, z: 10.9 },
+    { x: -1.25, y: 0, z: 13.0 },
+    { x: 1.25, y: 0, z: 13.0 },
+    { x: 1.25, y: 0, z: 11.1 },
+  ] as readonly { x: number; y: number; z: number }[],
+} as const;
+
 export const PACING = {
   patrolMinSec: 8,
   patrolMaxSec: 14,

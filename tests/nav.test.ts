@@ -74,8 +74,13 @@ describe('双层寻路', () => {
     expect(nav.lineWalkable(left, right, 'crawling')).toBe(true);
   });
 
-  it('网格尺寸与布局一致', () => {
+  it('网格尺寸与布局一致（v1.0 起含办公室：z 方向从 98 行扩到 124 行）', () => {
     expect(nav.cols).toBe(104);
-    expect(nav.rows).toBe(98);
+    expect(nav.rows).toBe(124);
+  });
+
+  it('站立层：教室 → 办公室两个门洞都可达', () => {
+    expect(nav.findPath(PLAYER_SPAWN, { x: -1.25, y: 0, z: 13.0 }, 'standing')).not.toBeNull();
+    expect(nav.findPath(PLAYER_SPAWN, { x: 1.25, y: 0, z: 13.0 }, 'standing')).not.toBeNull();
   });
 });

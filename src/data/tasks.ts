@@ -46,3 +46,60 @@ export const CRAWL_TASK_ID = 'phone';
 
 /** Slice 1 只有 snack 一个任务；Slice 2 起两个都可用。 */
 export const SLICE1_TASK_ID = SEATED_TASK_ID;
+
+/**
+ * v1.0 新增的三个「特殊任务」（D43：只对玩家开放，AI 队友不做）。
+ *
+ * 与 snack / phone 的区别：它们不是「按住 E 攒进度」，而是需要**位置**或**两次交互**，
+ * 并且全部**限次**——否则新任务会把 6500 分的标定直接冲掉（见 DESIGN_PLAN §13）。
+ */
+export interface SpecialTaskDef {
+  id: 'note' | 'chalk_swap' | 'lunch';
+  name: string;
+  score: number;
+  /** 每局最多做几次 */
+  maxPerMatch: number;
+  /** note：写纸条要多久（写完才能传） */
+  writeSec?: number;
+  /** note：两次传纸条之间的冷却 */
+  cooldownSec?: number;
+  /** note：目标队友至少要离这么远（不能传给同桌） */
+  minTargetDist?: number;
+  /** chalk_swap / lunch：按住 E 的秒数 */
+  holdSec?: number;
+  /** chalk_swap / lunch：离交互点多近才能做 */
+  range?: number;
+  /** 传纸条的声波 */
+  soundRadius?: number;
+  soundLoudness?: number;
+}
+
+export const SPECIAL_TASKS: Record<SpecialTaskDef['id'], SpecialTaskDef> = {
+  note: {
+    id: 'note',
+    name: '跨排传小纸条',
+    score: 180,
+    maxPerMatch: 3,
+    writeSec: 2,
+    cooldownSec: 8,
+    minTargetDist: 1.5,
+    soundRadius: 4,
+    soundLoudness: 45,
+  },
+  chalk_swap: {
+    id: 'chalk_swap',
+    name: '讲台粉笔盒调包',
+    score: 220,
+    maxPerMatch: 1,
+    holdSec: 3,
+    range: 1.0,
+  },
+  lunch: {
+    id: 'lunch',
+    name: '偷吃老师午饭',
+    score: 350,
+    maxPerMatch: 1,
+    holdSec: 5,
+    range: 1.2,
+  },
+};

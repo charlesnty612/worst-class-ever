@@ -19,7 +19,8 @@ import {
   TEACHERS,
   TEACHER_MOVE,
 } from '../data/teachers';
-import { ITEM_EFFECT, PROJECTILE_PARAMS } from '../data/items';
+import { ITEM_EFFECT, PROJECTILE_PARAMS, TEACHER_ITEMS, TEACHER_ITEM_SLOTS } from '../data/items';
+import { SpecialTasks } from './SpecialTasks';
 import { TASKS } from '../data/tasks';
 import { TeacherAI, solveBallistic } from '../ai/TeacherAI';
 import { CctvSystem } from './CctvSystem';
@@ -29,6 +30,7 @@ import { DetentionSystem, type StudentIntent } from './DetentionSystem';
 import { DualLayerGridNav } from './DualLayerGridNav';
 import { ItemSystem } from './ItemSystem';
 import { canStandUp, moveBody, raycast } from './Physics3D';
+import { DOOR_RULES, createDoors, doorCollider, tickDoors } from './DoorSystem';
 import { ProjectileSystem, type HitTarget, type ProjectileHit } from './ProjectileSystem';
 import { SoundBus } from './SoundBus';
 import { TaskSystem } from './TaskSystem';
@@ -37,10 +39,13 @@ import type { World } from './World';
 import type {
   ColliderBox,
   DifficultyLevel,
+  DoorEntity,
   EngineEvent,
   MatchState,
+  RadarPing,
   SeatDef,
   SmokeZone,
+  SoundEvent,
   StudentEntity,
   TeacherEntity,
   Vec3,
@@ -112,8 +117,10 @@ export interface InputSnapshot {
   toggleSit: boolean;
   /** Tab（边沿）：灵魂切人，切到下一名自由队友 */
   switchNext: boolean;
-  /** 1 / 2 / 3（边沿）：使用对应槽位的道具；-1 = 本 tick 没有 */
+  /** 1~5（边沿）：使用对应槽位的道具（学生 5 槽 / 老师 2 槽）；-1 = 本 tick 没有 */
   useItem: number;
+  /** G（边沿）：跨排传小纸条（第一次开始写，第二次传出去） */
+  passNote: boolean;
   /** 老师模式：Shift 冲刺 */
   sprint: boolean;
   /** 老师模式：鼠标左键扔粉笔（边沿） */
@@ -140,6 +147,7 @@ export const IDLE_INPUT: InputSnapshot = {
   toggleSit: false,
   switchNext: false,
   useItem: -1,
+  passNote: false,
   sprint: false,
   throwChalk: false,
   throwEraser: false,
@@ -201,7 +209,12 @@ export class GameEngine implements World {
   static readonly MAX_FRAME_DT = 0.05;
 
   readonly config: MatchConfig;
-  readonly colliders: readonly ColliderBox[];
+  /** 静态碰撞盒（不含门）。寻路网格按「门常开」构建，所以只用这一份。 */
+  private readonly staticColliders: readonly ColliderBox[];
+  /** 当前生效的碰撞盒 = 静态 + 关着的门。移动 / 视线 / 抛射物都用它。 */
+  private activeColliders: ColliderBox[];
+  /** 办公室两扇门（D41）。 */
+  readonly doors: DoorEntity[] = createDoors();
   readonly nav: DualLayerGridNav;
   readonly seats: readonly SeatDef[];
   readonly sound = new SoundBus();
@@ -241,6 +254,34 @@ export class GameEngine implements World {
   private pendingChalk = false;
   private pendingEraser = false;
   private pendingArrest = false;
+  private pendingPassNote = false;
+  /** 粉笔盒被调包后，老师下一次粉笔哑火（方案 §3.5）。 */
+  private chalkDud = false;
+  /** 三个特殊任务（只对玩家开放，D43）。 */
+  private readonly special: SpecialTasks;
+  /** 老师道具与点名用的独立随机流：绝不消耗课堂节拍的 world.rng。 */
+  private readonly auxRng: () => number;
+  /** 声源雷达在有效期内捕捉到的声波。 */
+  readonly radarPings: RadarPing[] = [];
+  /** 结算成绩单用的累计统计（由 pushEvent 单点维护）。 */
+  readonly stats = {
+    scoreByTask: {} as Record<string, number>,
+    tasksDone: {} as Record<string, number>,
+    arrests: 0,
+    escapes: 0,
+    rescues: 0,
+    expelled: 0,
+    itemsUsed: 0,
+    chalkThrown: 0,
+    chalkHits: 0,
+    misjudges: 0,
+    smokes: 0,
+    blinds: 0,
+    doorsOpened: 0,
+    rollCalls: 0,
+    radars: 0,
+    sleepDarts: 0,
+  };
 
   constructor(config: Partial<MatchConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -248,8 +289,10 @@ export class GameEngine implements World {
     if (config.playerRole === 'teacher' && config.targetScore === undefined) {
       this.config.targetScore = TEACHER_MODE.targetScore;
     }
-    this.colliders = buildColliders();
-    this.nav = new DualLayerGridNav(this.colliders);
+    this.staticColliders = buildColliders();
+    // 门默认全关：开局就把两扇门的碰撞盒算进生效列表（否则开局第一眼就能看穿办公室）
+    this.activeColliders = [...this.staticColliders, ...this.doors.map(doorCollider)];
+    this.nav = new DualLayerGridNav(this.staticColliders);
     this.seats = buildSeats();
     this.rng = mulberry32(this.config.seed);
 
@@ -311,6 +354,9 @@ export class GameEngine implements World {
       sleepTimer: 0,
       rageSpeedTimer: 0,
       targetId: null,
+      rollCallCooldown: 0,
+      radarCooldown: 0,
+      radarTimer: 0,
     };
 
     this.match = {
@@ -330,6 +376,8 @@ export class GameEngine implements World {
     };
 
     this.tasks = new TaskSystem(this);
+    this.special = new SpecialTasks(this);
+    this.auxRng = mulberry32(this.config.seed ^ 0x7f4a7c15);
     this.detention = new DetentionSystem(this);
     this.items = new ItemSystem(this);
     for (const s of this.pranksters) this.items.give(s);
@@ -339,7 +387,9 @@ export class GameEngine implements World {
     const wantTeacherAI = role === 'prankster' && this.config.teacherAI;
     const wantPranksterAI =
       role === 'teacher' ? this.config.teammateAI : this.config.teacherAI && this.config.teammateAI;
-    this.ai = wantTeacherAI ? new TeacherAI(this, TEACHERS[this.config.difficulty]) : null;
+    this.ai = wantTeacherAI
+      ? new TeacherAI(this, TEACHERS[this.config.difficulty], mulberry32(this.config.seed ^ 0x0ff1ce))
+      : null;
     this.npcAI = new NpcAI(this, mulberry32(this.config.seed ^ 0x51ed270b));
     this.cctv = new CctvSystem(this);
     this.cctv.enabled = this.config.playerRole === 'teacher';
@@ -356,6 +406,11 @@ export class GameEngine implements World {
   }
 
   // ---- World 实现 ----
+  /** 当前生效的碰撞盒（含关着的门）。 */
+  get colliders(): readonly ColliderBox[] {
+    return this.activeColliders;
+  }
+
   get smokes(): readonly SmokeZone[] {
     return this.smokeList;
   }
@@ -366,6 +421,85 @@ export class GameEngine implements World {
 
   pushEvent(ev: EngineEvent): void {
     this.events.push(ev);
+    const st = this.stats;
+    switch (ev.type) {
+      case 'task_done':
+        st.tasksDone[ev.taskId] = (st.tasksDone[ev.taskId] ?? 0) + 1;
+        st.scoreByTask[ev.taskId] = (st.scoreByTask[ev.taskId] ?? 0) + ev.score;
+        break;
+      case 'arrest':
+        st.arrests++;
+        break;
+      case 'escape':
+        st.escapes++;
+        break;
+      case 'rescue':
+        st.rescues++;
+        break;
+      case 'expelled':
+        st.expelled++;
+        break;
+      case 'item_used':
+        st.itemsUsed++;
+        break;
+      case 'chalk_thrown':
+        st.chalkThrown++;
+        break;
+      case 'student_hit':
+        st.chalkHits++;
+        break;
+      case 'misjudge':
+        st.misjudges++;
+        break;
+      case 'smoke':
+        st.smokes++;
+        break;
+      case 'teacher_blind':
+        st.blinds++;
+        break;
+      case 'door_open':
+        st.doorsOpened++;
+        break;
+      case 'roll_call':
+        st.rollCalls++;
+        break;
+      case 'radar_on':
+        st.radars++;
+        break;
+      case 'teacher_sleep':
+        st.sleepDarts++;
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** 纸条抛射物：纯表现，落地不产生任何效果。 */
+  spawnNote(from: Vec3, to: Vec3): void {
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1e-3) return;
+    const speed = 9;
+    const flight = d / speed;
+    const gravity = PROJECTILE_PARAMS.note.gravity;
+    this.projectiles.spawn(
+      'note',
+      'note',
+      from,
+      { x: (dx / d) * speed, y: (to.y - from.y) / flight + 0.5 * gravity * flight, z: (dz / d) * speed },
+    );
+  }
+
+  /** SpecialTasks 的声波出口。 */
+  emitSound(
+    sourceId: string,
+    position: Vec3,
+    radius: number,
+    loudness: number,
+    tag: SoundEvent['tag'],
+  ): void {
+    this.sound.emit(sourceId, position, radius, loudness, tag, this.time);
   }
 
   addScore(delta: number): void {
@@ -398,7 +532,21 @@ export class GameEngine implements World {
   }
 
   spawnChalk(origin: Vec3, velocity: Vec3): void {
+    if (this.consumeChalkDud()) return;
     this.projectiles.spawn('chalk', this.teacher.id, origin, velocity);
+  }
+
+  /** 粉笔盒调包生效：老师下一次粉笔哑火。 */
+  swapChalkBox(): void {
+    this.chalkDud = true;
+  }
+
+  /** 取走一次哑火机会。取到则本次粉笔不该出手。 */
+  consumeChalkDud(): boolean {
+    if (!this.chalkDud) return false;
+    this.chalkDud = false;
+    this.pushEvent({ type: 'chalk_dud', time: this.time });
+    return true;
   }
 
   findStudent(id: string): StudentEntity | null {
@@ -472,6 +620,7 @@ export class GameEngine implements World {
             toggleSit: input.toggleSit || this.pendingSit,
             switchNext: input.switchNext || this.pendingSwitch,
             useItem: input.useItem >= 0 ? input.useItem : this.pendingItem,
+            passNote: input.passNote || this.pendingPassNote,
             throwChalk: input.throwChalk || this.pendingChalk,
             throwEraser: input.throwEraser || this.pendingEraser,
             arrest: input.arrest || this.pendingArrest,
@@ -482,6 +631,7 @@ export class GameEngine implements World {
             toggleSit: false,
             switchNext: false,
             useItem: -1,
+            passNote: false,
             throwChalk: false,
             throwEraser: false,
             arrest: false,
@@ -491,6 +641,7 @@ export class GameEngine implements World {
         this.pendingSit = false;
         this.pendingSwitch = false;
         this.pendingItem = -1;
+        this.pendingPassNote = false;
         this.pendingChalk = false;
         this.pendingEraser = false;
         this.pendingArrest = false;
@@ -506,6 +657,7 @@ export class GameEngine implements World {
       if (input.toggleSit) this.pendingSit = true;
       if (input.switchNext) this.pendingSwitch = true;
       if (input.useItem >= 0) this.pendingItem = input.useItem;
+      if (input.passNote) this.pendingPassNote = true;
       if (input.throwChalk) this.pendingChalk = true;
       if (input.throwEraser) this.pendingEraser = true;
       if (input.arrest) this.pendingArrest = true;
@@ -518,6 +670,9 @@ export class GameEngine implements World {
     const dt = GameEngine.FIXED_DT;
     this.time += dt;
     this.match.timeRemaining = Math.max(0, this.match.timeRemaining - dt);
+    // 隐身喷雾与麻醉针的计时器统一在这里走，避免玩家 / AI 两条路径各写一份
+    for (const s of this.pranksters) s.invisibleTimer = Math.max(0, s.invisibleTimer - dt);
+    this.teacher.sleepTimer = Math.max(0, this.teacher.sleepTimer - dt);
 
     const isTeacher = this.match.playerRole === 'teacher';
     if (!isTeacher && input.switchNext) this.switchToNext();
@@ -546,6 +701,31 @@ export class GameEngine implements World {
     // 3) NPC 表现层姿态（纯表现，不影响仿真）
     this.npcAI.tick(dt);
 
+    // 3.5) 门实体（D41）：靠近自动开、2 秒无人自动关；状态变化时重建碰撞盒
+    const doorActors: Vec3[] = [this.teacher.position];
+    for (const s of this.pranksters) {
+      if (s.posture !== 'expelled') doorActors.push(s.position);
+    }
+    const changedDoors = tickDoors(this.doors, doorActors, dt);
+    if (changedDoors.length > 0) {
+      this.activeColliders = [
+        ...this.staticColliders,
+        ...this.doors.filter((d) => !d.isOpen).map(doorCollider),
+      ];
+      for (const d of changedDoors) {
+        if (!d.isOpen) continue;
+        this.pushEvent({ type: 'door_open', doorId: d.id, time: this.time });
+        this.sound.emit(
+          d.id,
+          { x: (d.minX + d.maxX) / 2, y: 0, z: (d.minZ + d.maxZ) / 2 },
+          DOOR_RULES.soundRadius,
+          DOOR_RULES.soundLoudness,
+          'door',
+          this.time,
+        );
+      }
+    }
+
     // 4) 老师
     if (this.ai) {
       this.perceptionAcc += dt;
@@ -572,6 +752,18 @@ export class GameEngine implements World {
     // 7) 声波
     const heard = this.sound.drain();
     if (heard.length > 0 && this.ai) this.ai.hear(heard);
+    if (heard.length > 0 && this.teacher.radarTimer > 0) {
+      for (const e of heard) {
+        this.radarPings.push({ position: { ...e.position }, radius: e.radius, time: this.time });
+      }
+      if (this.radarPings.length > 32) this.radarPings.splice(0, this.radarPings.length - 32);
+    }
+    if (this.radarPings.length > 0) {
+      const cutoff = this.time - ITEM_EFFECT.radarSec;
+      if (this.radarPings.some((p) => p.time < cutoff)) {
+        this.radarPings.splice(0, this.radarPings.length, ...this.radarPings.filter((p) => p.time >= cutoff));
+      }
+    }
 
     // 7b) 监控探头：只属于**老师阵营**（方案 §3.5）。学生模式下不跑——
     // 否则等于给 AI 老师多一条感知通道，会冲掉 Slice 1/2 已标定的数值。
@@ -586,7 +778,72 @@ export class GameEngine implements World {
     this.checkMatchEnd(dt);
   }
 
+  /**
+   * 老师道具（D44：只给玩家老师）。
+   * - 随机点名册：从**全体学生**里随机点 2 人（不泄露身份），正在作案的当场呛咳暴露；
+   * - 声源定位雷达：3 秒内把每一声波记成 ping，交给 HUD / 渲染层画扩散圆环。
+   */
+  private useTeacherItem(slot: number): void {
+    const id = TEACHER_ITEM_SLOTS[slot];
+    if (!id) return;
+    const t = this.teacher;
+    if (id === 'roll_call') {
+      if (t.rollCallCooldown > 0) return;
+      t.rollCallCooldown = TEACHER_ITEMS.roll_call.cooldownSec;
+      const pool = this.students.filter(
+        (s) =>
+          s.posture !== 'expelled' &&
+          s.posture !== 'detention' &&
+          s.posture !== 'escort' &&
+          s.posture !== 'stunned',
+      );
+      const picked: StudentEntity[] = [];
+      const exposed: string[] = [];
+      for (let i = 0; i < ITEM_EFFECT.rollCallCount && pool.length > 0; i++) {
+        const idx = Math.floor(this.auxRng() * pool.length);
+        const s = pool.splice(idx, 1)[0];
+        picked.push(s);
+        if (s.activeTaskId !== null) {
+          // 正在作案被点名 ⇒ 呛咳暴露：怀疑度直接拉满 + 一声巨响
+          s.suspicionLevel = 100;
+          exposed.push(s.id);
+          this.sound.emit(
+            s.id,
+            s.position,
+            ITEM_EFFECT.coughRadius,
+            ITEM_EFFECT.coughLoudness,
+            'cough',
+            this.time,
+          );
+        }
+      }
+      this.pushEvent({
+        type: 'roll_call',
+        studentIds: picked.map((s) => s.id),
+        exposedIds: exposed,
+        time: this.time,
+      });
+      return;
+    }
+    if (t.radarCooldown > 0) return;
+    t.radarCooldown = TEACHER_ITEMS.sound_radar.cooldownSec;
+    t.radarTimer = ITEM_EFFECT.radarSec;
+    this.pushEvent({ type: 'radar_on', time: this.time });
+  }
+
   private updateProjectiles(dt: number): void {
+    // 麻醉针：只打老师。ProjectileSystem 的目标表只有学生，所以在这里单独判定。
+    for (const p of this.projectiles.active) {
+      if (!p.active || p.type !== 'sleep_dart') continue;
+      const t = this.teacher;
+      const d = Math.hypot(p.position.x - t.position.x, p.position.z - t.position.z);
+      if (d > ITEM_EFFECT.dartHitRadius) continue;
+      if (p.position.y < t.position.y || p.position.y > t.position.y + 1.8) continue;
+      p.active = false;
+      t.sleepTimer = ITEM_EFFECT.sleepSec;
+      this.pushEvent({ type: 'teacher_sleep', time: this.time });
+    }
+
     // 只有捣蛋学生会被粉笔 / 黑板擦击晕；NPC 误抓是老师模式（Slice 3）的机制，这里不参与
     const targets: HitTarget[] = [];
     for (const s of this.pranksters) {
@@ -697,6 +954,10 @@ export class GameEngine implements World {
     s.isPeeking = input.peek && s.posture === 'crawling';
     s.isPretendingNote = input.note && s.posture === 'seated';
 
+    // 特殊任务（纸条 / 粉笔盒调包 / 偷午饭）：只对玩家开放（D43）
+    if (input.passNote) this.special.notePress(s);
+    this.special.tick(s, dt, input.interact);
+
     if (
       input.useItem >= 0 &&
       s.posture !== 'expelled' &&
@@ -786,7 +1047,18 @@ export class GameEngine implements World {
     t.eraserCooldown = Math.max(0, t.eraserCooldown - dt);
     t.rageSpeedTimer = Math.max(0, t.rageSpeedTimer - dt);
     t.blindTimer = Math.max(0, t.blindTimer - dt);
+    t.rollCallCooldown = Math.max(0, t.rollCallCooldown - dt);
+    t.radarCooldown = Math.max(0, t.radarCooldown - dt);
+    t.radarTimer = Math.max(0, t.radarTimer - dt);
     t.stateTime += dt;
+
+    // 被麻醉针定身：动不了，也不能延续板书安全窗口
+    if (t.sleepTimer > 0) {
+      t.isWritingBoard = false;
+      t.boardWriteTime = 0;
+      this.boardWriteAccum = 0;
+      return;
+    }
 
     // 误抓僵直：动不了，也不能延续僵直前的「幽灵板书」安全窗口。
     if (t.misjudgeStunTimer > 0) {
@@ -865,6 +1137,7 @@ export class GameEngine implements World {
       this.playerThrow('eraser', input);
     }
     if (input.arrest) this.tryArrest();
+    if (input.useItem >= 0) this.useTeacherItem(input.useItem);
     this.updatePlayerEscort();
   }
 
@@ -892,15 +1165,16 @@ export class GameEngine implements World {
     const origin: Vec3 = { x: t.position.x, y: t.position.y + spec.handHeight, z: t.position.z };
     const target = this.aimPoint(input.yaw, input.pitch, spec.range);
     const v = solveBallistic(origin, target, spec.speed, spec.gravity);
-    if (v) {
-      this.projectiles.spawn(kind, t.id, origin, v);
+    const velocity: Vec3 = v ?? {
+      x: -Math.sin(input.yaw) * Math.cos(input.pitch) * spec.speed,
+      y: Math.sin(input.pitch) * spec.speed,
+      z: -Math.cos(input.yaw) * Math.cos(input.pitch) * spec.speed,
+    };
+    if (kind === 'chalk') {
+      // 粉笔盒被调包后，这一次粉笔哑火：体力照扣、冷却照走，但不出手
+      this.spawnChalk(origin, velocity);
     } else {
-      const cosP = Math.cos(input.pitch);
-      this.projectiles.spawn(kind, t.id, origin, {
-        x: -Math.sin(input.yaw) * cosP * spec.speed,
-        y: Math.sin(input.pitch) * spec.speed,
-        z: -Math.cos(input.yaw) * cosP * spec.speed,
-      });
+      this.projectiles.spawn(kind, t.id, origin, velocity);
     }
     if (kind === 'chalk') {
       t.stamina = Math.max(0, t.stamina - STAMINA.chalkCost);
@@ -1120,6 +1394,11 @@ export class GameEngine implements World {
     if (s.posture === 'crawling') return BODY.crawling.eye + (s.isPeeking ? 0.3 : 0);
     if (s.posture === 'seated') return 1.2;
     return BODY.standing.eye;
+  }
+
+  /** 当前可做的特殊任务（纸条 / 粉笔盒调包 / 偷午饭），UI 用。 */
+  get specialTask(): { name: string; progress: number; hint: string } | null {
+    return this.match.playerRole === 'teacher' ? null : this.special.describe(this.active);
   }
 
   /** 当前姿态下可做的任务 id（UI 用；AI 不读）。 */

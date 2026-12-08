@@ -81,6 +81,9 @@ export function suspicionRate(
   colliders: readonly ColliderBox[],
   smokes: readonly SmokeZone[],
 ): number {
+  // 隐身喷雾：老师与监控都看不见（声波照常，所以听觉仍是威胁）
+  if (s.invisibleTimer > 0) return 0;
+
   const target = buildVisibilityTarget(s);
   const dist = Math.hypot(s.position.x - eye.x, s.position.z - eye.z);
   const df = distanceFactor(dist);

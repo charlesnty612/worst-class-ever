@@ -1,9 +1,12 @@
-import { ITEMS, ITEM_SLOTS } from '../data/items';
+import { ITEMS, ITEM_EFFECT, ITEM_SLOTS } from '../data/items';
 import type { World } from './World';
-import type { ItemId, StudentEntity, Vec3 } from '../types/game';
+import type { ProjectileType, StudentEntity, StudentItemId, Vec3 } from '../types/game';
 
 const HAND_HEIGHT = 1.1;
 const THROW_PITCH = 0.35;
+
+/** 会变成抛射物的学生道具（隐身喷雾是原地生效，不投掷）。 */
+const THROWABLE: readonly StudentItemId[] = ['paper_plane', 'smoke_grenade', 'flashbang', 'sleep_dart'];
 
 /** 学生道具：按槽位投掷，落地效果由 GameEngine 的抛射物命中回调处理。 */
 export class ItemSystem {
@@ -42,18 +45,26 @@ export class ItemSystem {
     }
     s.inventory[id] = left - 1;
     const def = ITEMS[id];
+
+    if (!THROWABLE.includes(id)) {
+      // 隐身喷雾：原地生效，6 秒内老师与监控都看不见（声波照常）
+      s.invisibleTimer = ITEM_EFFECT.invisSec;
+      this.world.pushEvent({ type: 'item_used', item: id, studentId: s.id, time: this.world.time });
+      return true;
+    }
+
     const origin: Vec3 = {
       x: s.position.x,
       y: s.position.y + (s.posture === 'crawling' ? 0.4 : HAND_HEIGHT),
       z: s.position.z,
     };
     const velocity = opts?.atFeet ? { x: 0, y: 0, z: 0 } : ItemSystem.throwVelocity(s.rotationY, def.speed);
-    this.world.projectiles.spawn(id, s.id, origin, velocity);
+    this.world.projectiles.spawn(id as ProjectileType, s.id, origin, velocity);
     this.world.pushEvent({ type: 'item_used', item: id, studentId: s.id, time: this.world.time, atFeet: opts?.atFeet === true });
     return true;
   }
 
-  static itemOfSlot(slot: number): ItemId | null {
+  static itemOfSlot(slot: number): StudentItemId | null {
     return ITEM_SLOTS[slot] ?? null;
   }
 }

@@ -95,6 +95,8 @@ export class PranksterAI {
   /** 老师此刻能否看见我的**作案部位**（手 / 头）。与 TeacherAI.perceive 同一套几何。 */
   private isSeenDoing(): boolean {
     if (this.world.match.playerRole === 'teacher' && this.world.teacher.blindTimer > 0) return false;
+    // 隐身喷雾生效中：老师看不见我（与 Visibility.suspicionRate 同一判定）
+    if (this.me.invisibleTimer > 0) return false;
     const hypo =
       this.world.match.playerRole === 'teacher'
         ? {
@@ -219,16 +221,40 @@ export class PranksterAI {
     return true;
   }
 
-  /** 朝老师扔逃生道具（烟雾弹优先，其次闪光弹）。有冷却，不会一口气烧光。 */
+  /**
+   * 逃生道具（v1.0 起五件）。触发条件刻意保守（D43）：
+   * - 隐身喷雾：老师贴到 3m 内且自己还没隐身；
+   * - 麻醉针：被老师锁定且 2.5m 内；
+   * - 烟雾弹 / 闪光弹：沿用 Slice 2 的规则。
+   * 有 8s 冷却，不会一口气烧光。
+   */
   private tryEscapeItem(): boolean {
     if (this.itemCooldown > 0) return false;
     const me = this.me;
     const t = this.world.teacher;
     const d = this.teacherDist();
     if (d > 5) return false;
+
+    if (d <= 3 && me.invisibleTimer <= 0 && (me.inventory.invisible_spray ?? 0) > 0) {
+      const slot = ITEM_SLOTS.indexOf('invisible_spray');
+      if (slot >= 0 && this.items.use(me, slot)) {
+        this.itemCooldown = 8;
+        return true;
+      }
+    }
+
+    if (t.targetId === me.id && d <= 2.5 && (me.inventory.sleep_dart ?? 0) > 0) {
+      const slot = ITEM_SLOTS.indexOf('sleep_dart');
+      me.rotationY = Math.atan2(-(t.position.x - me.position.x), -(t.position.z - me.position.z));
+      if (slot >= 0 && this.items.use(me, slot)) {
+        this.itemCooldown = 8;
+        return true;
+      }
+    }
+
     let slot = -1;
-    if ((me.inventory.smoke_grenade ?? 0) > 0) slot = 1;
-    else if ((me.inventory.flashbang ?? 0) > 0 && d <= 3.5) slot = 2;
+    if ((me.inventory.smoke_grenade ?? 0) > 0) slot = ITEM_SLOTS.indexOf('smoke_grenade');
+    else if ((me.inventory.flashbang ?? 0) > 0 && d <= 3.5) slot = ITEM_SLOTS.indexOf('flashbang');
     if (slot < 0) return false;
     // 朝着老师扔，落点才能挡在两人之间
     me.rotationY = Math.atan2(-(t.position.x - me.position.x), -(t.position.z - me.position.z));

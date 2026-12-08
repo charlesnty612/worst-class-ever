@@ -8,8 +8,33 @@ export const CORRIDOR = { minX: -2.25, maxX: -0.25, minZ: 0, maxZ: 11.75 } as co
 export const WALL_THICKNESS = 0.25;
 export const WALL_HEIGHT = 3.0;
 
-/** 寻路网格覆盖范围（含墙体与走廊）。 */
-export const GRID = { minX: -2.5, minZ: -0.25, maxX: 10.5, maxZ: 12.0 } as const;
+/** 寻路网格覆盖范围（含墙体、走廊与办公室）。 */
+export const GRID = { minX: -2.5, minZ: -0.25, maxX: 10.5, maxZ: 15.25 } as const;
+
+/**
+ * 办公室（D40）：教室后墙与走廊之后的独立房间。
+ * 教室内所有已标定几何（尺寸 / 座位 / 过道 / 讲台 / 罚站位）一个都不动，
+ * 办公室整体落在 z > ROOM.maxZ 的区域。
+ */
+export const OFFICE = { minX: -2.25, maxX: 2.75, minZ: 12.0, maxZ: 15.0 } as const;
+
+/** 办公室的两扇门（都开在教室后墙 z∈[11.75,12.0] 上）。 */
+export const OFFICE_DOORS = [
+  /** 门 A：走廊 ↔ 办公室 */
+  { id: 'office_corridor', minX: -1.75, maxX: -0.75 },
+  /** 门 B：教室后过道 ↔ 办公室 */
+  { id: 'office_classroom', minX: 0.75, maxX: 1.75 },
+] as const;
+
+/** 办公桌（实心，挡站立也挡匍匐）。 */
+export const OFFICE_DESK = { minX: -0.5, maxX: 1.0, minZ: 13.9, maxZ: 14.6, topY: 0.75 } as const;
+/** 文件柜（靠右墙，挡视线）。 */
+export const OFFICE_CABINET = { minX: 2.0, maxX: 2.75, minZ: 12.5, maxZ: 13.5, topY: 1.8 } as const;
+
+/** 午饭盒（放在办公桌上）：偷午饭任务的交互点。 */
+export const LUNCH_SPOT = { x: 0.25, y: 0.78, z: 14.05 } as const;
+/** 粉笔盒（黑板槽）：粉笔盒调包任务的交互点。 */
+export const CHALK_BOX_SPOT = { x: 5.125, y: 0.9, z: 0.15 } as const;
 
 export const DESK = {
   width: 0.75,
@@ -50,7 +75,10 @@ export const BODY = {
   crawling: { radius: 0.18, height: HEIGHTS.crawlingTop, eye: HEIGHTS.crawlingEye, speed: 1.4 },
 } as const;
 
-/** v0.5：门是永久开口，没有门实体。 */
+/**
+ * 教室前后门：v0.5 起就是永久开口，D41 决定继续维持（不改动已标定的学生模式行为）。
+ * 办公室两扇门才有门实体（见 OFFICE_DOORS 与 DoorSystem）。
+ */
 export const DOORS = [
   { id: 'front', minZ: 1.5, maxZ: 2.5 },
   { id: 'back', minZ: 9.75, maxZ: 10.75 },
@@ -72,11 +100,15 @@ export const SEAT_FACING_YAW = 0;
 export const EMPTY_SEATS: readonly number[] = [0, 5, 8, 11, 20, 23, 30, 35];
 export const PRANKSTER_SEATS: readonly number[] = [13, 16, 22, 25];
 
-/** 可玩区域 = 教室 ∪ 走廊 ∪ 两个门洞。墙外虚空一律不可走。 */
+function inRect(x: number, z: number, r: { minX: number; maxX: number; minZ: number; maxZ: number }): boolean {
+  return x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
+}
+
+/** 可玩区域 = 教室 ∪ 走廊 ∪ 办公室 ∪ 四个门洞。墙外虚空一律不可走。 */
 export function isInsidePlayArea(x: number, z: number): boolean {
-  if (x >= ROOM.minX && x <= ROOM.maxX && z >= ROOM.minZ && z <= ROOM.maxZ) return true;
-  if (x >= CORRIDOR.minX && x <= CORRIDOR.maxX && z >= CORRIDOR.minZ && z <= CORRIDOR.maxZ) return true;
-  return DOORS.some((d) => x >= CORRIDOR.maxX && x <= ROOM.minX && z >= d.minZ && z <= d.maxZ);
+  if (inRect(x, z, ROOM) || inRect(x, z, CORRIDOR) || inRect(x, z, OFFICE)) return true;
+  if (DOORS.some((d) => x >= CORRIDOR.maxX && x <= ROOM.minX && z >= d.minZ && z <= d.maxZ)) return true;
+  return OFFICE_DOORS.some((d) => x >= d.minX && x <= d.maxX && z >= ROOM.maxZ && z <= OFFICE.minZ);
 }
 
 export function floorHeightAt(x: number, z: number): number {
@@ -170,9 +202,45 @@ export function buildColliders(): ColliderBox[] {
 
   // 外墙
   out.push(box('wall_front', gx0, 0, gz0, gx1, WALL_HEIGHT, ROOM.minZ, 'wall', true));
-  out.push(box('wall_back', gx0, 0, ROOM.maxZ, gx1, WALL_HEIGHT, gz1, 'wall', true));
+  // 后墙：在办公室两扇门处断开（门扇由 DoorSystem 动态提供碰撞）
+  {
+    let cx: number = gx0;
+    OFFICE_DOORS.forEach((door, i) => {
+      out.push(box(`wall_back_${i}`, cx, 0, ROOM.maxZ, door.minX, WALL_HEIGHT, OFFICE.minZ, 'wall', true));
+      // 门楣：高于站立身高，不挡人，但挡视线
+      out.push({
+        id: `office_lintel_${door.id}`,
+        min: { x: door.minX, y: DOOR_HEIGHT, z: ROOM.maxZ },
+        max: { x: door.maxX, y: WALL_HEIGHT, z: OFFICE.minZ },
+        blocksStanding: false,
+        blocksCrawling: false,
+        blocksVision: true,
+        tag: 'wall',
+      });
+      cx = door.maxX;
+    });
+    out.push(box('wall_back_tail', cx, 0, ROOM.maxZ, gx1, WALL_HEIGHT, OFFICE.minZ, 'wall', true));
+  }
   out.push(box('wall_right', ROOM.maxX, 0, gz0, gx1, WALL_HEIGHT, gz1, 'wall', true));
   out.push(box('wall_corridor_far', gx0, 0, gz0, CORRIDOR.minX, WALL_HEIGHT, gz1, 'wall', true));
+
+  // 办公室外墙（D40）
+  out.push(
+    box(
+      'wall_office_right',
+      OFFICE.maxX,
+      0,
+      OFFICE.minZ,
+      OFFICE.maxX + WALL_THICKNESS,
+      WALL_HEIGHT,
+      OFFICE.maxZ,
+      'wall',
+      true,
+    ),
+  );
+  out.push(
+    box('wall_office_back', gx0, 0, OFFICE.maxZ, OFFICE.maxX + WALL_THICKNESS, WALL_HEIGHT, gz1, 'wall', true),
+  );
 
   // 教室/走廊隔墙：在两个门洞处断开
   const dividerX0 = CORRIDOR.maxX; // -0.25
@@ -192,7 +260,8 @@ export function buildColliders(): ColliderBox[] {
     });
     cursor = door.maxZ;
   });
-  out.push(box('wall_divider_tail', dividerX0, 0, cursor, dividerX1, WALL_HEIGHT, gz1, 'wall', true));
+  // 隔墙只到教室后墙为止：再往后是办公室内部，不能被这堵墙劈开
+  out.push(box('wall_divider_tail', dividerX0, 0, cursor, dividerX1, WALL_HEIGHT, ROOM.maxZ, 'wall', true));
 
   // 课桌
   for (const desk of buildDesks()) {
@@ -246,6 +315,25 @@ export function buildColliders(): ColliderBox[] {
       });
     }
   }
+  // 办公室家具
+  out.push({
+    id: 'office_desk',
+    min: { x: OFFICE_DESK.minX, y: 0, z: OFFICE_DESK.minZ },
+    max: { x: OFFICE_DESK.maxX, y: OFFICE_DESK.topY, z: OFFICE_DESK.maxZ },
+    blocksStanding: true,
+    blocksCrawling: true,
+    blocksVision: true,
+    tag: 'furniture',
+  });
+  out.push({
+    id: 'office_cabinet',
+    min: { x: OFFICE_CABINET.minX, y: 0, z: OFFICE_CABINET.minZ },
+    max: { x: OFFICE_CABINET.maxX, y: OFFICE_CABINET.topY, z: OFFICE_CABINET.maxZ },
+    blocksStanding: true,
+    blocksCrawling: true,
+    blocksVision: true,
+    tag: 'furniture',
+  });
   return out;
 }
 

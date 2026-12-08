@@ -5,6 +5,7 @@ import {
   PACING,
   STAMINA,
   SUSPICION,
+  TEACHER_AI,
   TEACHER_MOVE,
   type TeacherDifficulty,
 } from '../data/teachers';
@@ -72,6 +73,9 @@ export class TeacherAI {
   private feintCounted = false;
   private feintLookTimer = 0;
   private pendingChaseId: string | null = null;
+  /** 本段巡逻是否改走办公室回路（D42） */
+  private officeVisit = false;
+  private officeIdx = 0;
 
   /** 统计口径（标定与回马枪公平性单测用）。 */
   readonly stats = { boardStarts: 0, feintPlanned: 0, feintFired: 0 };
@@ -79,6 +83,8 @@ export class TeacherAI {
   constructor(
     private readonly world: World,
     private readonly cfg: TeacherDifficulty,
+    /** 办公室巡逻用的独立随机流（不消耗课堂节拍的 world.rng） */
+    private readonly auxRng: () => number = world.rng,
   ) {
     this.pacing = new PacingDirector(world.rng, cfg.feintProb);
     // 引擎初始 aiState 就是 'scan'，而 setState 对相同状态是 no-op，
@@ -118,6 +124,9 @@ export class TeacherAI {
       this.stateDuration = SCAN_SECONDS;
     } else if (next === 'patrol') {
       this.stateDuration = Math.max(4, this.pacing.nextPatrolDuration() - SCAN_SECONDS);
+      // D42：按概率改走办公室回路（独立随机流，不影响回马枪序列）
+      this.officeVisit = this.auxRng() < TEACHER_AI.officePatrolProb;
+      this.officeIdx = 0;
     }
   }
 
@@ -133,8 +142,8 @@ export class TeacherAI {
     t.blindTimer = Math.max(0, t.blindTimer - dt);
     this.pacing.tick(dt, t.aiState === 'write_board' && t.isWritingBoard);
 
-    // 被闪光弹致盲：原地不动，什么都看不见
-    if (t.blindTimer > 0) return;
+    // 被闪光弹致盲 / 被麻醉针定身：原地不动，什么都看不见
+    if (t.blindTimer > 0 || t.sleepTimer > 0) return;
 
     switch (t.aiState) {
       case 'write_board':
@@ -167,7 +176,7 @@ export class TeacherAI {
   /** 10Hz 感知：对每个学生独立累积/衰减怀疑度，并触发死亡凝视与追捕。 */
   perceive(dt: number): void {
     const t = this.world.teacher;
-    if (t.blindTimer > 0) return;
+    if (t.blindTimer > 0 || t.sleepTimer > 0) return;
 
     let worst: StudentEntity | null = null;
     let worstLevel = 0;
@@ -326,6 +335,22 @@ export class TeacherAI {
   }
 
   private updatePatrol(dt: number): void {
+    if (this.officeVisit) {
+      // 办公室回路：走完最后一站就回到普通巡逻，不影响普通回路的下标
+      const loop = TEACHER_AI.officeLoop;
+      const goal = loop[this.officeIdx];
+      const remaining = this.moveTo(goal, TEACHER_MOVE.walk, dt);
+      if (remaining < 0.25) {
+        this.officeIdx++;
+        if (this.officeIdx >= loop.length) {
+          this.officeVisit = false;
+          this.officeIdx = 0;
+        }
+      }
+      this.stateTimer += dt;
+      if (this.stateTimer >= this.stateDuration) this.setState('write_board');
+      return;
+    }
     const goal = PATROL_LOOP[this.patrolIdx];
     const remaining = this.moveTo(goal, TEACHER_MOVE.walk, dt);
     if (remaining < 0.25) this.patrolIdx = (this.patrolIdx + 1) % PATROL_LOOP.length;

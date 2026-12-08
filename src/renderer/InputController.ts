@@ -19,12 +19,15 @@ const HANDLED_KEYS = new Set([
   'Digit1',
   'Digit2',
   'Digit3',
+  'Digit4',
+  'Digit5',
+  'KeyG',
   'ShiftLeft',
   'ShiftRight',
   'KeyR',
 ]);
 
-const ITEM_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2 };
+const ITEM_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4 };
 
 /**
  * 键鼠输入 + PointerLock 管理。
@@ -48,6 +51,7 @@ export class InputController {
   private pendingChalk = false;
   private pendingEraser = false;
   private pendingArrest = false;
+  private pendingPassNote = false;
   private lastSwitchAt = -Infinity;
   private rightMouse = false;
   private expectingProgrammaticExit = false;
@@ -130,6 +134,7 @@ export class InputController {
       toggleSit: this.pendingSit,
       switchNext: this.pendingSwitch,
       useItem: this.pendingItem,
+      passNote: this.pendingPassNote,
       sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
       throwChalk: this.pendingChalk,
       throwEraser: this.pendingEraser,
@@ -143,6 +148,7 @@ export class InputController {
     this.pendingChalk = false;
     this.pendingEraser = false;
     this.pendingArrest = false;
+    this.pendingPassNote = false;
     return snap;
   }
 
@@ -165,6 +171,7 @@ export class InputController {
     this.pendingSit = false;
     this.pendingSwitch = false;
     this.pendingItem = -1;
+    this.pendingPassNote = false;
     this.pendingChalk = false;
     this.pendingEraser = false;
     this.pendingArrest = false;
@@ -192,6 +199,7 @@ export class InputController {
       }
     }
     if (e.code === 'KeyE') this.pendingArrest = true;
+    if (e.code === 'KeyG') this.pendingPassNote = true;
     const slot = ITEM_KEYS[e.code];
     if (slot !== undefined) this.pendingItem = slot;
   };
