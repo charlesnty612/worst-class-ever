@@ -112,7 +112,10 @@ export class SceneRenderer {
   private readonly cctvViewport = new THREE.Vector4();
   private readonly cctvScissor = new THREE.Vector4();
   private cctvLastMs = -Infinity;
+  private cctvSwitchMs = -Infinity;
   private cctvFeedIndex = 0;
+  private readonly solidStudents: StudentView[] = [];
+  private readonly ghostStudents: StudentView[] = [];
 
   constructor(canvas: HTMLCanvasElement, colliders: readonly ColliderBox[], desks: readonly DeskDef[]) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -272,9 +275,17 @@ export class SceneRenderer {
   }
 
   private renderCctv(feeds: readonly CctvFeedView[], nowMs: number): void {
+    if (feeds.length === 0) return;
+    // 探头轮巡周期（3.5s）与 8Hz 画面刷新解耦，避免每秒切换 8 次频闪
+    if (this.cctvSwitchMs === -Infinity) {
+      this.cctvSwitchMs = nowMs;
+    } else if (feeds.length > 1 && nowMs - this.cctvSwitchMs >= 3500) {
+      this.cctvSwitchMs = nowMs;
+      this.cctvFeedIndex = (this.cctvFeedIndex + 1) % feeds.length;
+    }
     if (nowMs - this.cctvLastMs >= 1000 / CCTV.fps) {
       this.cctvLastMs = nowMs;
-      const feed = feeds[this.cctvFeedIndex++ % feeds.length];
+      const feed = feeds[this.cctvFeedIndex % feeds.length];
       this.cctvCamera.position.set(feed.position.x, feed.position.y, feed.position.z);
       this.cctvCamera.rotation.set(feed.pitch, feed.yaw, 0);
       this.renderer.setRenderTarget(this.cctvTarget);
@@ -321,11 +332,16 @@ export class SceneRenderer {
     this.teacherArm.rotation.x = t.isWritingBoard ? -2.1 : 0;
     this.teacherArm.position.y = t.isWritingBoard ? 1.42 : 1.2;
 
-    // 隐身的进幽灵组，其余照常
-    const solid = view.students.filter((s) => !s.invisible);
-    const ghosts = view.students.filter((s) => s.invisible);
-    updateStudentParts(this.studentParts, solid, view.disguisePranksters, STUDENT_POOL);
-    updateStudentParts(this.ghostParts, ghosts, view.disguisePranksters, GHOST_POOL);
+    // 隐身的进幽灵组，其余照常（复用缓冲区避免每帧两次 filter 分配）
+    this.solidStudents.length = 0;
+    this.ghostStudents.length = 0;
+    for (let i = 0; i < view.students.length; i++) {
+      const st = view.students[i];
+      if (st.invisible) this.ghostStudents.push(st);
+      else this.solidStudents.push(st);
+    }
+    updateStudentParts(this.studentParts, this.solidStudents, view.disguisePranksters, STUDENT_POOL);
+    updateStudentParts(this.ghostParts, this.ghostStudents, view.disguisePranksters, GHOST_POOL);
 
     this.office.update(view.doors);
 

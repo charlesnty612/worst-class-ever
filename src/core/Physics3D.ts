@@ -104,25 +104,16 @@ export function canStandUp(
   return bodyFitsAt(pos.x, pos.z, standingRadius, pos.y, pos.y + standingHeight, colliders);
 }
 
-/** Slab 法 Ray-AABB，返回命中距离；未命中返回 Infinity。 */
+/** Slab 法 Ray-AABB（三轴展开，零临时数组分配），返回命中距离；未命中返回 Infinity。 */
 function rayAabb(origin: Vec3, dir: Vec3, maxDist: number, c: ColliderBox): number {
   let tMin = 0;
   let tMax = maxDist;
-  const axes: Array<['x' | 'y' | 'z', number]> = [
-    ['x', dir.x],
-    ['y', dir.y],
-    ['z', dir.z],
-  ];
-  for (const [axis, d] of axes) {
-    const o = origin[axis];
-    const lo = c.min[axis];
-    const hi = c.max[axis];
-    if (Math.abs(d) < EPS) {
-      if (o < lo || o > hi) return Infinity;
-      continue;
-    }
-    let t1 = (lo - o) / d;
-    let t2 = (hi - o) / d;
+
+  if (Math.abs(dir.x) < EPS) {
+    if (origin.x < c.min.x || origin.x > c.max.x) return Infinity;
+  } else {
+    let t1 = (c.min.x - origin.x) / dir.x;
+    let t2 = (c.max.x - origin.x) / dir.x;
     if (t1 > t2) {
       const tmp = t1;
       t1 = t2;
@@ -132,6 +123,37 @@ function rayAabb(origin: Vec3, dir: Vec3, maxDist: number, c: ColliderBox): numb
     if (t2 < tMax) tMax = t2;
     if (tMin > tMax) return Infinity;
   }
+
+  if (Math.abs(dir.y) < EPS) {
+    if (origin.y < c.min.y || origin.y > c.max.y) return Infinity;
+  } else {
+    let t1 = (c.min.y - origin.y) / dir.y;
+    let t2 = (c.max.y - origin.y) / dir.y;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return Infinity;
+  }
+
+  if (Math.abs(dir.z) < EPS) {
+    if (origin.z < c.min.z || origin.z > c.max.z) return Infinity;
+  } else {
+    let t1 = (c.min.z - origin.z) / dir.z;
+    let t2 = (c.max.z - origin.z) / dir.z;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return Infinity;
+  }
+
   return tMin;
 }
 

@@ -62,14 +62,13 @@ export class SpecialTasks {
     return st;
   }
 
-  /** 该学生这个任务还剩几次。 */
-  left(s: StudentEntity, id: SpecialTaskDef['id']): number {
-    return SPECIAL_TASKS[id].maxPerMatch - (this.done.get(s.id + '|' + id) ?? 0);
+  /** 本局该特殊任务还剩几次（全队共享上限，防止 Tab 切人绕过）。 */
+  left(_s: StudentEntity, id: SpecialTaskDef['id']): number {
+    return SPECIAL_TASKS[id].maxPerMatch - (this.done.get(id) ?? 0);
   }
 
-  private bump(s: StudentEntity, id: SpecialTaskDef['id']): void {
-    const key = s.id + '|' + id;
-    this.done.set(key, (this.done.get(key) ?? 0) + 1);
+  private bump(_s: StudentEntity, id: SpecialTaskDef['id']): void {
+    this.done.set(id, (this.done.get(id) ?? 0) + 1);
   }
 
   /** 站姿 + 在范围内 + 还有次数 ⇒ 当前可做的位置任务；否则 null。 */
