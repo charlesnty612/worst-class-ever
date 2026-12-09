@@ -12,6 +12,9 @@ import {
 } from '../src/core/headless';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
+// 2026-12-09 扩样（D51）：躺平上限 6280 距目标 6500 仅 220 分，8 种子样本太薄；
+// 扩到 32 种子实测躺平 0/32 过线（max=6280），固化为永久回归门。
+const PASSIVE_SEEDS = Array.from({ length: 32 }, (_, i) => i + 1);
 const TARGET = 6500;
 
 describe('单人局回归基线（Slice 1 语义）', () => {
@@ -105,8 +108,8 @@ describe('Slice 2 DoD：4 人团队局无头仿真', () => {
     }
   }, 300000);
 
-  it('玩家躺平必输：3 名 AI 队友带不动（玩家必须出力）', () => {
-    for (const seed of SEEDS) {
+  it('玩家躺平必输：3 名 AI 队友带不动（玩家必须出力）· 32 种子扩样门（D51）', () => {
+    for (const seed of PASSIVE_SEEDS) {
       const r = runMatch({ ...TEAM_CONFIG, seed }, passivePolicy);
       expect(r.winner).toBe('teacher');
       expect(r.score).toBeGreaterThan(0);

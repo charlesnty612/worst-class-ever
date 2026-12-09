@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v1.0.1 — 公开仓库收尾（2026-12-09）
+
+### 新增
+- `README.md`（玩法 / 键位 / 运行 / 测试 / 验证边界）与 `LICENSE`（MIT，版权行用 `worst-class-ever contributors`，不含真实身份）。
+- **D51：躺平 32 种子永久回归门**。`tests/matchsim.test.ts`「玩家躺平必输」从 8 种子扩为 32 种子。
+  扩样实测（`targetScore=999999` 量上限）：躺平 min 3360 / max 6280 / mean 5344，**0/32 过线**；
+  谨慎（greedy）28/32 过线（min 5480）；不谨慎（sloppy）32/32 过线（min 7880）。目标分 6500 不变。
+
+### 工程
+- `package.json` / `package-lock.json`：`name` → `worst-class-ever`、`version` → `1.0.1`（原 0.5.0 与 CHANGELOG 脱节）。
+- `dist/` 用 D49 之后的代码重新构建（此前构建早于 D49）。
+- 仓库公开：https://github.com/charlesnty612/worst-class-ever （PUBLIC / master）。
+
+### 脱敏与清理
+- 历史二次脱敏：`HANDOFF.md` 全历史的本机项目路径（14 处）→ `<repo>`、临时目录路径（3 处）→ `<tmp>`，force push（仓库刚公开、无外部协作者）。
+- 本地删除 `slice-3b`（实证：与 master 的 render-f 提交仅差 1 行脱敏文档，代码零损失）、`backup/pre-public-scrub`（脱敏前备份，公开历史已验证）、`refs/original/refs/heads/master`（filter-branch 产物）。
+
 ## v1.0.0 — 办公室 + 门实体 + 新任务/道具 + 3D 音效 + 难度/成绩单/PWA（2026-12-09）
 
 ### 新增（玩法）
@@ -74,7 +91,7 @@ matchsim 的断言本身是范围型（`>0` / `<6500` / `>6500×1.3` / 谨慎胜
   监听者跟随相机）。控制台零报错。
 - PWA：preview 4173 上 `manifest.webmanifest` 200（`application/manifest+json`）、`icon-192/512.png` 200、
   `index.html` 已挂 manifest。
-- 突变验证（本轮新增测试的三项）见 `0902c77` 提交说明。
+- 突变验证（本轮新增测试的三项）见 `bb76561` 提交说明。
 
 ### 已知问题
 - **AI 队友不使用隐身喷雾与麻醉针**（已裁决，见上面 D49）：这两件道具只有玩家能用。
@@ -190,14 +207,14 @@ matchsim 的断言本身是范围型（`>0` / `<6500` / `>6500×1.3` / 谨慎胜
 - 硬约束：**只改渲染层，不动任何玩法数据**（座位坐标、碰撞盒、寻路、身高常量、目标分、AI 全部不变），
   否则会作废 126 项测试与已标定的平衡。
 
-### 阶段 A 环境（`8c6ade5`）
+### 阶段 A 环境（`8624878`）
 - 新增 `src/renderer/textures.ts`：全部贴图用 2D canvas 程序化生成（木地板、水磨石、黑板板书、横幅、挂图、
   黑板报、木纹、书封面），确定性 mulberry32 种子。
 - 重写 `ClassroomBuilder`：墙裙 + 踢脚线、天花板与日光灯、窗框/玻璃/窗台、门套、黑板框 + 板槽 + 粉笔、
   挂钟、后墙黑板报、课程表/奖状/标语挂图、圆角木纹讲台、地面阳光光斑；装饰贴墙凸出 <=3cm，不进可行走区。
 - `SceneRenderer`：HemisphereLight + 带 2048 阴影的太阳方向光 + 天花板补光 + 黑板灯；ACES 色调映射。
 
-### 阶段 B 课桌椅与光影校准（`52338df`）
+### 阶段 B 课桌椅与光影校准（`8fa529c`）
 - `DeskInstancer` 重写：圆角木纹桌面、金属桌腿、横档、朝学生一侧的抽屉面板；书堆改为 3 本带封面贴图的书。
 - 书堆总高用运行时守卫绑定 `book_pile` 碰撞盒高度，防止视觉与躲藏判定脱节。
 - 光影校准结论：**阴影一直正常**，此前是环境光/补光过强把阴影冲淡；最终 hemi 1.0 + sun 2.5 + fill 8 + 黑板灯 12。

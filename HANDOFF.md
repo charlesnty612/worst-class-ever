@@ -5,7 +5,7 @@
 v1.0 路线图全部做完：办公室（真房间 + 双出口）、门实体系统、三个新任务、四件新道具、3D 空间音效、
 三档难度入口、详细成绩单、PWA（可安装）。核心逻辑在 `feat(v1.0-core)` 提交，表现层 / UI / PWA 在本次提交。
 快测试集 **14 文件 133 项全绿**、三套标定 **15 项全绿**、`tsc --noEmit` 干净、`npm run build` 通过；
-浏览器（内置 Browser）逐项实测、控制台零报错。**未 push**（仓库无远程）。
+浏览器（内置 Browser）逐项实测、控制台零报错。**已公开**：https://github.com/charlesnty612/worst-class-ever （PUBLIC / master）。
 
 ## 本轮做了什么
 
@@ -47,7 +47,10 @@ AI 道具用量 smoke_grenade=156 / paper_plane=76 / flashbang=25；隐身喷雾
 2. **学生模式目标分维持 6500**（D50）。躺平上限 6280、距目标 220 分余量，断言仍成立；
    削办公室巡逻会削弱 D36 明确要的办公室压力，改目标分则抬高真人难度而我无法用真人试玩验证。
    留给真人试玩后再定。
-3. **不 push**：仓库没有远程。
+3. **躺平余量用 32 种子回归门看守**（D51）：扩样实测躺平 0/32 过线（min 3360 / max 6280 / mean 5344），
+   谨慎 28/32、不谨慎 32/32 过线；matchsim 躺平用例扩为 32 种子永久门，目标分 6500 不变。
+4. **公开仓库**：https://github.com/charlesnty612/worst-class-ever （PUBLIC / master），
+   全历史两次脱敏（本机用户路径 + D 盘项目路径），只推 master。
 
 ## 验证证据
 
@@ -74,6 +77,15 @@ PWA：preview 4173 上 manifest（application/manifest+json）/ icon-192 / icon-
   所以本轮验收到的确实是新构建（本轮新起的 preview 被 vite 的 command-lock 拒绝，未强杀旧进程）。
 - 归因用的临时扫描测试与 `<tmp>` 下的扫描产物**已删除**；仓库内无残留。
 
+## v1.0.1 公开收尾（2026-12-09，5 项残留全部处置）
+
+1. `slice-3b` 本地分支已删——实证它与 master 的 render-f 提交仅差 1 行脱敏文档，代码零损失。
+2. README（玩法 / 键位 / 运行 / 测试 / 验证边界）+ MIT LICENSE（版权行不含真实身份）已补。
+3. 文档里的本机项目路径与临时目录路径已全历史脱敏为 `<repo>` / `<tmp>` 并 force push。
+4. 躺平余量：D51 扩样门固化（见上）。数值未动——没有真人数据就不拍脑袋改目标分。
+5. `dist/` 已用 D49 之后的代码重建。
+另：`backup/pre-public-scrub` 与 `refs/original/` 引用已删，本地只剩 master。
+
 ## 之后（v1.1+）
 
 - 晚自习 / 微机室、无尽词条、本地成就、GLB 插槽。
@@ -82,7 +94,7 @@ PWA：preview 4173 上 manifest（application/manifest+json）/ icon-192 / icon-
 ## 复现命令
 
 ```bash
-cd '<repo>'
+cd '<repo>'  # 本仓库根目录
 npm test
 npm run build
 npx vitest run tests/office.test.ts tests/special_tasks.test.ts tests/items_v1.test.ts
