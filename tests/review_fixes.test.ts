@@ -126,7 +126,7 @@ describe('Code Review 回归测试（P0 / P1 修复验证）', () => {
 
   it('P1-5a: 闪光弹被实心隔墙遮挡时不能穿墙致盲老师', () => {
     const e = new GameEngine({ ...SOLO_CONFIG, teacherAI: false, seed: 6 });
-    // 老师在教室内 x=1.0, z=6.0；闪光弹落在走廊 x=-1.0, z=6.0，直线距离 2.0m <= 4.5m 但隔着实心隔墙
+    // 老师在教室内 x=1.0, z=6.0；闪光弹落在走廊 x=-1.0, z=6.0，直线距离 2.0m <= flashRadius=6 但隔着实心隔墙
     e.teacher.position = { x: 1.0, y: 0, z: 6.0 };
     e.projectiles.spawn('flashbang', e.activeStudent.id, { x: -1.0, y: 0.2, z: 6.0 }, { x: 0, y: -5, z: 0 });
 
@@ -144,5 +144,29 @@ describe('Code Review 回归测试（P0 / P1 修复验证）', () => {
     e.step(IDLE_INPUT);
     expect(e.teacher.sleepTimer).toBeCloseTo(ITEM_EFFECT.sleepSec, 5);
     expect(e.drainEvents().some((ev) => ev.type === 'teacher_sleep')).toBe(true);
+  });
+
+  it('P1-5a 反向：无遮挡时闪光弹仍应正常致盲老师（防止视线判定把正常用法一并挡掉）', () => {
+    const e = new GameEngine({ ...SOLO_CONFIG, teacherAI: false, seed: 8 });
+    // 走廊内（x∈[-2.25,-0.25]）两点连线不穿任何碰撞盒：课桌只分布在教室 x≥1.0，办公室家具在 z≥12。
+    // 水平距离 0.6m、3D 距离≈1.52m，均在 flashRadius=6 以内。
+    e.teacher.position = { x: -1.25, y: 0, z: 6.0 };
+    e.projectiles.spawn('flashbang', e.activeStudent.id, { x: -1.25, y: 0.2, z: 6.6 }, { x: 0, y: -5, z: 0 });
+
+    run(e, 0.3, IDLE_INPUT);
+    expect(e.teacher.blindTimer).toBeGreaterThan(0);
+    expect(e.drainEvents().some((ev) => ev.type === 'teacher_blind')).toBe(true);
+  });
+
+  it('P1-5a 第三档：教室内隔一张课桌仍应致盲（课桌/书堆/家具不挡闪光，只有墙与关着的门挡）', () => {
+    const e = new GameEngine({ ...SOLO_CONFIG, teacherAI: false, seed: 10 });
+    // 老师 x=0.5（左侧过道）→ 落点 x=2.0；z=4.4 落在第 1 行课桌 z∈[4.125,4.75] 内，
+    // 连线穿过第 0 列课桌桌面 desk_top（x∈[1.0,1.75]、y∈[0.62,0.75]）。
+    e.teacher.position = { x: 0.5, y: 0, z: 4.4 };
+    e.projectiles.spawn('flashbang', e.activeStudent.id, { x: 2.0, y: 0.2, z: 4.4 }, { x: 0, y: -5, z: 0 });
+
+    run(e, 0.3, IDLE_INPUT);
+    expect(e.teacher.blindTimer).toBeGreaterThan(0);
+    expect(e.drainEvents().some((ev) => ev.type === 'teacher_blind')).toBe(true);
   });
 });

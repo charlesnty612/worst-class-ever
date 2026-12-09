@@ -69,7 +69,7 @@
   1. `flashbang` 仅判断水平距离 `d <= ITEM_EFFECT.flashRadius`，未做视线遮挡检测，隔着走廊/办公室实心墙也能致盲老师。
   2. `sleep_dart` 仅在移动前做单点圆柱判定，在较高速度或帧率波动下容易直接跨过老师判定半径。
 - **修复**：
-  1. `flashbang` 生效前调用 `isPointVisible(teacherEye, flashOrigin, ITEM_EFFECT.flashRadius, this.colliders, [])` 校验直视可达性。
+  1. `flashbang` 生效前调用 `isPointVisible(teacherEye, flashOrigin, ITEM_EFFECT.flashRadius, flashBlockers, [])` 校验直视可达性，**遮挡物只取墙与关着的门**（`tag === 'wall' || tag === 'door'`）。初版传 `this.colliders` 全量判定，审查实测会把教室内的课桌也算成遮挡（隔一张课桌即 `blindTimer=0`），已按 D52 收窄。
   2. `sleep_dart` 升级为本帧预测位移扫描线段判定，并先用 `raycast` 按墙体截断线段（既防高速隧穿，又防穿墙命中）。
 
 ---
@@ -97,6 +97,20 @@
 | 检查项 | 命令 | 结果 |
 | --- | --- | --- |
 | TypeScript 类型检查 | `npm run typecheck` (`tsc --noEmit`) | 通过（0 错误） |
-| 专项回归测试 | `npx vitest run tests/review_fixes.test.ts` | 7 / 7 通过 |
-| 全量测试与标定仿真 | `npm test` (`vitest run`) | **19 / 19 文件、161 / 161 用例全部通过**（含 32 种子 D51 门禁、`teachersim`、`calibrate-teacher`） |
+| 专项回归测试 | `npx vitest run tests/review_fixes.test.ts` | 9 / 9 通过（含审查后新增 2 项） |
+| 全量测试与标定仿真 | `npm test` (`vitest run`) | **19 / 19 文件、163 / 163 用例全部通过**（含 32 种子 D51 门禁、`teachersim`、`calibrate-teacher`） |
 | 生产构建 | `npm run build` (`tsc --noEmit && vite build`) | 通过（68 modules，543ms） |
+
+---
+
+## 四、本轮审查后的补充修正（2026-12-09）
+
+独立复核发现初版三处问题，均已在本分支修正：
+
+1. **P1-5 的闪光弹遮挡范围过宽**（已按 D52 收窄）。初版用 `this.colliders` 全量判定，实测教室内隔一张课桌即失效；同时它也是 PR 初版标定漂移的**唯一来源**——收窄后 matchsim 8 种子、teachersim 32 局、calibrate-teacher 全部回到 master 基线。
+2. **P0-3 的文档表述不准确**。报告称「注释明确规定全局限次」，但 `left()` 的方法注释写的是「该学生这个任务还剩几次」，与 `maxPerMatch` 字段语义矛盾——文档本身自相矛盾，不是单向声明。已按用户拍板改为全队共享，并记为 D53。
+3. **P0-1 的 AI 侧改动不可达**。`PranksterAI` 在 crawling 分支直接 `return intent`，`intent.interact` 恒为 `false`。保留改动仅为与玩家侧签名对称，不产生行为。
+
+新增 2 项回归测试并做突变验证（去掉 tag 过滤 / `maxDist` 归零各红 1 项、退出码 1，恢复后 9/9 绿）。
+
+**仍存在、本轮未修的瑕疵**：`flashbang` 的 `maxDist` 按 3D 距离比较，使有效水平半径从 6m 缩到约 5.85m；`sleep_dart` 扫描取水平最近点判断高度区间，存在漏判可能。详见 CHANGELOG「已知瑕疵」。

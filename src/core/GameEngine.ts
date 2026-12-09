@@ -934,9 +934,12 @@ export class GameEngine implements World {
           z: t.position.z,
         };
         const flashOrigin: Vec3 = { x: land.x, y: land.y + 0.25, z: land.z };
+        // 只挡墙与关着的门：课桌（desk_top / desk_panel / book_pile）与家具不挡闪光。
+        // 探针实测：按 blocksVision 全量判定时，教室内隔一张课桌闪光弹会直接失效（blindTimer=0）。
+        const flashBlockers = this.colliders.filter((c) => c.tag === 'wall' || c.tag === 'door');
         if (
           d <= ITEM_EFFECT.flashRadius &&
-          isPointVisible(teacherEye, flashOrigin, ITEM_EFFECT.flashRadius, this.colliders, [])
+          isPointVisible(teacherEye, flashOrigin, ITEM_EFFECT.flashRadius, flashBlockers, [])
         ) {
           t.blindTimer = ITEM_EFFECT.blindSec;
           this.pushEvent({ type: 'teacher_blind', time: this.time });
