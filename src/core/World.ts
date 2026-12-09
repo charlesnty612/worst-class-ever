@@ -38,7 +38,8 @@ export interface World {
   /** 押送抵达罚站区 */
   completeEscort(s: StudentEntity): void;
   expelStudent(s: StudentEntity): void;
-  spawnChalk(origin: Vec3, velocity: Vec3): void;
+  /** 生成粉笔投射物；若触发粉笔盒调包哑火则返回 false。 */
+  spawnChalk(origin: Vec3, velocity: Vec3): boolean;
   /** 按 id 取学生（找不到返回 null） */
   findStudent(id: string): StudentEntity | null;
   /** 是否还有未退场且不在罚站/押送中的捣蛋队友 */

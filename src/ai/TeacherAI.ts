@@ -243,7 +243,7 @@ export class TeacherAI {
   /** 听觉：消费 SoundBus 事件。 */
   hear(events: readonly SoundEvent[]): void {
     const t = this.world.teacher;
-    if (t.aiState === 'chase' || t.aiState === 'escort' || t.blindTimer > 0) return;
+    if (t.aiState === 'chase' || t.aiState === 'escort' || t.blindTimer > 0 || t.sleepTimer > 0) return;
     for (const e of events) {
       if (e.sourceEntityId === t.id) continue;
       if (e.loudness < HEARING.ignoreBelow) continue;
@@ -278,6 +278,7 @@ export class TeacherAI {
   }
 
   private hasLineOfSight(s: StudentEntity): boolean {
+    if (s.invisibleTimer > 0) return false;
     const target = buildVisibilityTarget(s);
     const eye = this.eye();
     return target.samples.some((smp) =>
@@ -428,7 +429,12 @@ export class TeacherAI {
     }
     this.moveTo(s.position, speed, dt);
 
-    if (t.chalkCooldown <= 0 && t.stamina >= STAMINA.chalkCost && dist <= CHALK.range * 0.85) {
+    if (
+      this.lostSight === 0 &&
+      t.chalkCooldown <= 0 &&
+      t.stamina >= STAMINA.chalkCost &&
+      dist <= CHALK.range * 0.85
+    ) {
       this.throwChalk(s);
     }
   }
@@ -442,8 +448,9 @@ export class TeacherAI {
     if (!v) return;
     t.stamina = Math.max(0, t.stamina - STAMINA.chalkCost);
     t.chalkCooldown = CHALK.cooldownSec;
-    this.world.spawnChalk(origin, v);
-    this.world.pushEvent({ type: 'chalk_thrown', time: this.world.time });
+    if (this.world.spawnChalk(origin, v)) {
+      this.world.pushEvent({ type: 'chalk_thrown', time: this.world.time });
+    }
   }
 
   private updateEscort(dt: number): void {

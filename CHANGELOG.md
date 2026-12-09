@@ -1,5 +1,51 @@
 # CHANGELOG
 
+## 未发布 — PR #1 代码审查修复与三档处置（2026-12-09）
+
+### 修复（代码审查 P0 / P1 / P2）
+- **P0-1 匍匐「桌底玩手机」死代码**：`GameEngine` 的 `walking`/`crawling` 分支此前固定传 `tasks.tick(s, dt, false)`，`phone` 任务（6s / +160）永不推进；改为传 `s.posture === 'crawling' && input.interact`。
+  注：AI 侧 `intent.interact` 在 `PranksterAI` 的 crawling 分支里恒为 `false`（直接 `return intent`），故 AI 侧改动**实际不可达**，保留仅为与玩家侧签名对称。
+- **P0-2 追击中隐身失效**：`TeacherAI.hasLineOfSight` 漏检 `invisibleTimer`（`Visibility.suspicionRate` 有检），喷了隐身仍被锁死；补检，并要求 `lostSight === 0` 才投掷粉笔。
+- **P0-3 特殊任务限次被 Tab 切人绕过**：见 D53（全队共享）。
+- **P1-1 CCTV 8 Hz 频闪**：探头轮巡周期（3.5s）与 8 Hz 渲染解耦。
+- **P1-2 粉笔哑火误计**：`spawnChalk` 返回 `boolean`，哑火不再发 `chalk_thrown`，`stats.chalkThrown` 不再误增。
+- **P1-3 Web Audio 叠响 / 非法参数 / 节点泄漏**：改 `cursor` 串行排程、补 `volume <= 0` 与 `0.0001` 下限守卫、结束时 `panner.disconnect()`。
+- **P1-4 催眠中的老师仍响应声音**：`hear()` 补 `sleepTimer > 0` 守卫。
+- **P1-5 闪光弹穿墙 / 麻醉针隧穿**：闪光弹见 D52；麻醉针改本帧位移扫描线段判定（积分顺序与 `ProjectileSystem` 半隐式欧拉一致，已核对）。
+- **P2-1 `App` 15 Hz 整树重渲染**：拆出 `src/components/HudOverlay.tsx` + `useShallow` 细粒度订阅；修 `wasWriting` 跨局泄漏；移除 `selectRole` 冗余 `setState`（行为等价，由 `[matchKey, role, difficulty]` 副作用接管）；标题版本同步 `v1.0.1`。
+- **P2-2 热路径分配**：`rayAabb` 三轴展开零分配；`SceneRenderer` 复用 `solidStudents` / `ghostStudents` 缓冲。
+
+### 本轮审查后的补充修正
+- **闪光弹视线判定收窄为「只挡墙与关着的门」**（D52）——初版按 `blocksVision` 全量判定会废掉教室内的闪光弹。
+- **修正笔误**：`tests/review_fixes.test.ts` 注释把 `flashRadius` 写成 `4.5m`，实际 `ITEM_EFFECT.flashRadius = 6`。
+- **新增 2 项回归测试**（7 → 9）：「无遮挡仍应致盲」「教室内隔课桌仍应致盲」。两项均做突变验证：去掉 tag 过滤 → 隔课桌用例红（exit 1）；`maxDist` 归零 → 无遮挡用例红（exit 1）；恢复后 9/9 绿。
+
+### 标定（按 D37 重跑）
+
+| 指标 | master 基线 | PR 初版 | PR 修正后 |
+| --- | --- | --- | --- |
+| matchsim 躺平（8 种子） | 5640,5640,5920,5800,6280,4920,3440,5320 | 5240,5640,5920,5800,6280,4920,4680,5320 | **与基线逐项一致** |
+| matchsim 谨慎 | 6240,7760,7480,7840,7480,7880,7080,6560 | 6640,7760,7480,7840,7480,7880,7080,6560 | **与基线逐项一致** |
+| matchsim 不谨慎 | 9840,9360,10680,9640,9400,9520,10080,9840 | 10200,9360,10680,9640,9400,9520,9720,9840 | **与基线逐项一致** |
+| 躺平上限（< 6500） | 6280 | 6280 | 6280 |
+| teachersim 32 局 学生/老师 | 22 / 10 | 22 / 10 | 22 / 10 |
+| teachersim 背身作案 | 637/1872 | 637/1871 | 637/1872 |
+| teachersim 道具使用 | smoke 156 / plane 76 / flash 25 | 同左 | 同左 |
+| calibrate-teacher 完美替身 | 学生 3/8、118s | 同左 | 同左 |
+| calibrate-teacher 人类化替身 | 学生 5/8、208s | 同左 | 同左 |
+| slice2 救人链路 | switches=53 rescues=37 | switches=50 rescues=34 | **switches=52 rescues=36** |
+| slice2 道具 | items=118 smokes=42 | items=117 smokes=41 | items=118 smokes=42 |
+
+结论：PR 初版的标定漂移**全部来自 flashbang 的全量遮挡判定**；收窄后三套标定回到 master 基线。
+唯一残留差异是 slice2 救人链路少 1 次（switches 53→52、rescues 37→36），**归因未单独隔离**；
+候选为 P0-2 的 `lostSight === 0` 粉笔守卫或 P1-4 的 `sleepTimer` 听觉守卫（两者都只改 AI 老师行为）。
+32 种子 D51 躺平门仍通过。
+
+### 已知瑕疵（本轮未修，待裁决）
+- `flashbang` 用 `isPointVisible(..., maxDist=flashRadius)`，其内部按 **3D 距离** 比较，而外层 `d <= flashRadius` 是**水平距离**。老师眼睛 `y≈1.65`、落点 `y≈0.25` 时，有效水平半径从 6m 缩到约 5.85m。改它会扩大玩家道具有效范围，属平衡改动，故未动。
+- `sleep_dart` 扫描取线段上**水平最近点**判断高度区间；若该点 y 落在 `[t.y, t.y+1.8]` 之外而线段上另有满足条件的点会漏判。严格做法是解圆与线段的相交区间。
+- `P0-1` 的 AI 侧改动不可达（见上）。
+
 ## v1.0.1 — 公开仓库收尾（2026-12-09）
 
 ### 新增

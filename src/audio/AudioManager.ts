@@ -160,7 +160,7 @@ export class AudioManager {
   /** 在世界坐标 position 处播放一个声音。 */
   play(name: SoundName, position: Vec3, volume = 1): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master) return;
+    if (!ctx || !this.master || volume <= 0) return;
     const spec = SOUNDS[name];
     if (!spec) return;
     const now = ctx.currentTime;
@@ -179,20 +179,31 @@ export class AudioManager {
     }
     panner.connect(this.master);
 
+    let lastNode: AudioScheduledSourceNode | null = null;
+    let maxEnd = now;
+
+    // 多音调按顺序串行排程（arrest / escape / rollcall），避免所有音符同时叠响
+    let cursor = now;
     for (const t of spec.tones ?? []) {
       const osc = ctx.createOscillator();
       osc.type = t.type;
-      osc.frequency.setValueAtTime(t.freq, now);
+      osc.frequency.setValueAtTime(t.freq, cursor);
       if (t.freqEnd !== undefined) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, t.freqEnd), now + t.duration);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, t.freqEnd), cursor + t.duration);
       }
       const g = ctx.createGain();
-      g.gain.setValueAtTime(t.gain * volume, now);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + t.duration);
+      g.gain.setValueAtTime(Math.max(0.0001, t.gain * volume), cursor);
+      g.gain.exponentialRampToValueAtTime(0.0001, cursor + t.duration);
       osc.connect(g);
       g.connect(panner);
-      osc.start(now);
-      osc.stop(now + t.duration + 0.02);
+      osc.start(cursor);
+      const end = cursor + t.duration + 0.02;
+      osc.stop(end);
+      cursor += t.duration;
+      if (end >= maxEnd) {
+        maxEnd = end;
+        lastNode = osc;
+      }
     }
 
     for (const n of spec.noises ?? []) {
@@ -207,13 +218,26 @@ export class AudioManager {
       }
       if (n.q !== undefined) filter.Q.value = n.q;
       const g = ctx.createGain();
-      g.gain.setValueAtTime(n.gain * volume, now);
+      g.gain.setValueAtTime(Math.max(0.0001, n.gain * volume), now);
       g.gain.exponentialRampToValueAtTime(0.0001, now + n.duration);
       src.connect(filter);
       filter.connect(g);
       g.connect(panner);
       src.start(now);
-      src.stop(now + n.duration + 0.02);
+      const end = now + n.duration + 0.02;
+      src.stop(end);
+      if (end >= maxEnd) {
+        maxEnd = end;
+        lastNode = src;
+      }
+    }
+
+    if (lastNode) {
+      lastNode.onended = () => {
+        panner.disconnect();
+      };
+    } else {
+      panner.disconnect();
     }
     this.played++;
   }
