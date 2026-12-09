@@ -222,11 +222,12 @@ export class PranksterAI {
   }
 
   /**
-   * 逃生道具（v1.0 起五件）。触发条件刻意保守（D43）：
-   * - 隐身喷雾：老师贴到 3m 内且自己还没隐身；
-   * - 麻醉针：被老师锁定且 2.5m 内；
-   * - 烟雾弹 / 闪光弹：沿用 Slice 2 的规则。
-   * 有 8s 冷却，不会一口气烧光。
+   * 逃生道具。AI 只扔烟雾弹 / 闪光弹（沿用 Slice 2 的规则），有 8s 冷却，不会一口气烧光。
+   *
+   * 隐身喷雾与麻醉针 AI 不用（D49）：实测老师模式 32 局 0 次、学生模式 8 局仅 1 次喷雾；
+   * 更关键的是玩家当老师时 teacher.targetId 只在逮捕后押送阶段被设置，而押送中的学生是
+   * escort 姿态、不会进入 flee，所以这两件道具在真人老师模式下永远触发不了——恰好是它们
+   * 本该起作用的模式。道具仍留在 AI 背包里：学生模式下玩家 Tab 切到该队友后可以自己用。
    */
   private tryEscapeItem(): boolean {
     if (this.itemCooldown > 0) return false;
@@ -235,24 +236,6 @@ export class PranksterAI {
     const d = this.teacherDist();
     if (d > 5) return false;
 
-    // 喷雾只在**已经被老师锁定追捕**时才用（D43「保守使用」）：
-    // 2026-12-09 标定实测——只要老师进 3m 就喷，会把老师模式的学生胜场从 22 推到 25/32（超 24 的上界）。
-    if (t.targetId === me.id && d <= 3 && me.invisibleTimer <= 0 && (me.inventory.invisible_spray ?? 0) > 0) {
-      const slot = ITEM_SLOTS.indexOf('invisible_spray');
-      if (slot >= 0 && this.items.use(me, slot)) {
-        this.itemCooldown = 8;
-        return true;
-      }
-    }
-
-    if (t.targetId === me.id && d <= 2.5 && (me.inventory.sleep_dart ?? 0) > 0) {
-      const slot = ITEM_SLOTS.indexOf('sleep_dart');
-      me.rotationY = Math.atan2(-(t.position.x - me.position.x), -(t.position.z - me.position.z));
-      if (slot >= 0 && this.items.use(me, slot)) {
-        this.itemCooldown = 8;
-        return true;
-      }
-    }
 
     let slot = -1;
     if ((me.inventory.smoke_grenade ?? 0) > 0) slot = ITEM_SLOTS.indexOf('smoke_grenade');
