@@ -29,7 +29,7 @@ import { NpcAI } from '../ai/NpcAI';
 import { DetentionSystem, type StudentIntent } from './DetentionSystem';
 import { DualLayerGridNav } from './DualLayerGridNav';
 import { ItemSystem } from './ItemSystem';
-import { canStandUp, moveBody, raycast } from './Physics3D';
+import { canStandUp, isPointVisible, moveBody, raycast } from './Physics3D';
 import { DOOR_RULES, createDoors, doorCollider, tickDoors } from './DoorSystem';
 import { ProjectileSystem, type HitTarget, type ProjectileHit } from './ProjectileSystem';
 import { SoundBus } from './SoundBus';
@@ -533,9 +533,10 @@ export class GameEngine implements World {
     if (s.id === this.active.id) this.autoSwitch(s);
   }
 
-  spawnChalk(origin: Vec3, velocity: Vec3): void {
-    if (this.consumeChalkDud()) return;
+  spawnChalk(origin: Vec3, velocity: Vec3): boolean {
+    if (this.consumeChalkDud()) return false;
     this.projectiles.spawn('chalk', this.teacher.id, origin, velocity);
+    return true;
   }
 
   /** 粉笔盒调包生效：老师下一次粉笔哑火。 */
@@ -834,13 +835,38 @@ export class GameEngine implements World {
   }
 
   private updateProjectiles(dt: number): void {
-    // 麻醉针：只打老师。ProjectileSystem 的目标表只有学生，所以在这里单独判定。
+    // 麻醉针：只打老师。采用本帧扫描线段判定（并按墙体射线截断），避免高速隧穿或穿墙命中。
+    const dartGravity = PROJECTILE_PARAMS.sleep_dart.gravity;
     for (const p of this.projectiles.active) {
       if (!p.active || p.type !== 'sleep_dart') continue;
       const t = this.teacher;
-      const d = Math.hypot(p.position.x - t.position.x, p.position.z - t.position.z);
-      if (d > ITEM_EFFECT.dartHitRadius) continue;
-      if (p.position.y < t.position.y || p.position.y > t.position.y + 1.8) continue;
+      const prev = p.position;
+      const nextVy = p.velocity.y - dartGravity * dt;
+      const dx = p.velocity.x * dt;
+      const dy = nextVy * dt;
+      const dz = p.velocity.z * dt;
+      const segLen = Math.hypot(dx, dy, dz);
+      let tMax = 1;
+      if (segLen > 1e-6) {
+        const wallDist = raycast(
+          prev,
+          { x: dx / segLen, y: dy / segLen, z: dz / segLen },
+          segLen,
+          this.colliders,
+          [],
+        );
+        if (wallDist < segLen) tMax = wallDist / segLen;
+      }
+      const horizLenSq = dx * dx + dz * dz;
+      const u =
+        horizLenSq < 1e-9
+          ? 0
+          : Math.max(0, Math.min(tMax, ((t.position.x - prev.x) * dx + (t.position.z - prev.z) * dz) / horizLenSq));
+      const cx = prev.x + dx * u;
+      const cy = prev.y + dy * u;
+      const cz = prev.z + dz * u;
+      if (Math.hypot(cx - t.position.x, cz - t.position.z) > ITEM_EFFECT.dartHitRadius) continue;
+      if (cy < t.position.y || cy > t.position.y + 1.8) continue;
       p.active = false;
       t.sleepTimer = ITEM_EFFECT.sleepSec;
       this.pushEvent({ type: 'teacher_sleep', time: this.time });
@@ -902,7 +928,16 @@ export class GameEngine implements World {
       case 'flashbang': {
         const t = this.teacher;
         const d = Math.hypot(t.position.x - land.x, t.position.z - land.z);
-        if (d <= ITEM_EFFECT.flashRadius) {
+        const teacherEye: Vec3 = {
+          x: t.position.x,
+          y: t.position.y + HEIGHTS.teacherEyeGround,
+          z: t.position.z,
+        };
+        const flashOrigin: Vec3 = { x: land.x, y: land.y + 0.25, z: land.z };
+        if (
+          d <= ITEM_EFFECT.flashRadius &&
+          isPointVisible(teacherEye, flashOrigin, ITEM_EFFECT.flashRadius, this.colliders, [])
+        ) {
           t.blindTimer = ITEM_EFFECT.blindSec;
           this.pushEvent({ type: 'teacher_blind', time: this.time });
         }
@@ -1034,7 +1069,7 @@ export class GameEngine implements World {
           s.position.z = next.z;
         }
         s.position.y = floorHeightAt(s.position.x, s.position.z);
-        this.tasks.tick(s, dt, false);
+        this.tasks.tick(s, dt, s.posture === 'crawling' && input.interact);
         return;
       }
     }
@@ -1173,16 +1208,13 @@ export class GameEngine implements World {
       z: -Math.cos(input.yaw) * Math.cos(input.pitch) * spec.speed,
     };
     if (kind === 'chalk') {
-      // 粉笔盒被调包后，这一次粉笔哑火：体力照扣、冷却照走，但不出手
-      this.spawnChalk(origin, velocity);
-    } else {
-      this.projectiles.spawn(kind, t.id, origin, velocity);
-    }
-    if (kind === 'chalk') {
+      // 粉笔盒被调包后，这一次粉笔哑火：体力照扣、冷却照走，但不出手也不发 chalk_thrown
+      const fired = this.spawnChalk(origin, velocity);
       t.stamina = Math.max(0, t.stamina - STAMINA.chalkCost);
       t.chalkCooldown = CHALK.cooldownSec;
-      this.pushEvent({ type: 'chalk_thrown', time: this.time });
+      if (fired) this.pushEvent({ type: 'chalk_thrown', time: this.time });
     } else {
+      this.projectiles.spawn(kind, t.id, origin, velocity);
       t.stamina = Math.max(0, t.stamina - ERASER.staminaCost);
       t.eraserCooldown = ERASER.cooldownSec;
       this.pushEvent({ type: 'eraser_thrown', time: this.time });
@@ -1316,7 +1348,7 @@ export class GameEngine implements World {
         return;
       case 'walking':
       case 'crawling':
-        this.tasks.tick(s, dt, false);
+        this.tasks.tick(s, dt, s.posture === 'crawling' && intent.interact);
         return;
     }
   }
