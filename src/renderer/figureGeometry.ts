@@ -74,38 +74,52 @@ export function torsoGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-/** 单位肢体：总长 2（y ∈ [-1,1]）、半径 0.5 的胶囊，上粗下细（+y 端粗）。 */
+/**
+ * 单位肢体：圆柱段正好铺满 y ∈ [-1,1]（两端 = 关节），两端各带一个**以关节为球心**的半球帽
+ * （帽的纵向半径 0.36，实例缩放后大致是正圆），上粗下细（+y 端粗）。
+ *
+ * **帽必须露在关节外面**：相邻两段（上臂 / 前臂、大腿 / 小腿）在关节处互相咬合。
+ * 帽若缩在段内，两段胶囊就只在一点相接，膝盖 / 手肘会露出一条能看穿的缝。
+ */
 export function limbGeometry(): THREE.BufferGeometry {
-  const g = new THREE.CapsuleGeometry(0.5, 1, 4, 10);
+  // 14 边而不是 10 边：下段从球帽里钻出来的那条交线是两个多边形的交线，边数太少会呈锯齿状。
+  const cap = 0.36;
+  const g = merge([
+    new THREE.CylinderGeometry(0.5, 0.5, 2, 14, 1, true),
+    new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.5, cap, 0.5).translate(0, 1, 0),
+    new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(0.5, cap, 0.5).translate(0, -1, 0),
+  ]);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const k = 0.8 + 0.2 * ((pos.getY(i) + 1) / 2);
+    const k = 0.8 + 0.2 * Math.min(1, Math.max(0, (pos.getY(i) + 1) / 2));
     pos.setX(i, pos.getX(i) * k);
     pos.setZ(i, pos.getZ(i) * k);
   }
   return g;
 }
 
-/** 真实尺寸的肢体：总长 len、上端半径 rTop、下端半径 rBottom，顶端在原点、向下延伸。 */
+/**
+ * 真实尺寸的肢体：圆柱段铺满 0 → -len（两端 = 关节），上端半径 rTop、下端半径 rBottom，
+ * 两端的半球帽以关节为球心向外鼓出（与 limbGeometry 同理：关节处两段要咬合）。
+ */
 export function limbGeometrySized(len: number, rTop: number, rBottom: number): THREE.BufferGeometry {
-  const h = Math.max(len - rTop - rBottom, 0.001);
-  const g = new THREE.CapsuleGeometry(1, h, 4, 10);
+  const h = Math.max(len, 0.001);
+  const g = new THREE.CapsuleGeometry(1, h, 6, 14);
   const pos = g.attributes.position;
-  const top = h / 2 + rTop;
+  const half = h / 2;
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i);
     let ny = y;
     let r = rTop;
-    if (y >= h / 2) {
-      // 上端半球：整体缩到半径 rTop
-      ny = h / 2 + (y - h / 2) * rTop;
-    } else if (y <= -h / 2) {
-      ny = -h / 2 + (y + h / 2) * rBottom;
+    if (y >= half) {
+      ny = half + (y - half) * rTop;
+    } else if (y <= -half) {
+      ny = -half + (y + half) * rBottom;
       r = rBottom;
     } else {
-      r = rTop + ((rBottom - rTop) * (h / 2 - y)) / h;
+      r = rTop + ((rBottom - rTop) * (half - y)) / h;
     }
-    pos.setXYZ(i, pos.getX(i) * r, ny - top, pos.getZ(i) * r);
+    pos.setXYZ(i, pos.getX(i) * r, ny - half, pos.getZ(i) * r);
   }
   return g;
 }
@@ -123,7 +137,8 @@ export function shoeGeometry(
   const upperH = h - soleH * 0.5;
   return merge([
     tinted(new RoundedBoxGeometry(w, upperH, len, 2, h * 0.42).translate(0, -soleDrop + soleH * 0.8 + upperH / 2, -len * 0.17), upper),
-    // 鞋底只比鞋面略大一圈、且是圆角：方盒白底在脚下一眼就像「踩着白砖」
-    tinted(new RoundedBoxGeometry(w * 1.03, soleH, len * 1.02, 2, soleH * 0.45).translate(0, -soleDrop + soleH / 2, -len * 0.17), sole),
+    // 鞋底只比鞋面略大一圈、且是圆角：方盒白底在脚下一眼就像「踩着白砖」。
+    // 鞋底很薄，1 段圆角就够（省下约 190 个三角面 / 只鞋）
+    tinted(new RoundedBoxGeometry(w * 1.03, soleH, len * 1.02, 1, soleH * 0.45).translate(0, -soleDrop + soleH / 2, -len * 0.17), sole),
   ]);
 }

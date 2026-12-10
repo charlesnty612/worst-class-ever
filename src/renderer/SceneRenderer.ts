@@ -177,7 +177,8 @@ export class SceneRenderer {
     this.scene.add(this.teacher.group);
     this.disposables.push(this.teacher);
 
-    // 学生：6 个 InstancedMesh（躯干 / 头 / 头发 / 手臂 / 腿 / 鞋）画完整个教室的人
+    // 学生：一组 InstancedMesh 部件画完整个教室的人——头 / 脸 / 发 / 躯干 / 领饰 / 裙 / 手臂 / 腿 / 鞋 /
+    // 眼镜 / 耳机 / 创可贴，其中脸 / 发 / 躯干 / 鞋 / 眼镜各是一组变体网格（外观按 id 哈希决定）
     this.studentParts = createStudentParts(this.scene, STUDENT_POOL);
     this.disposables.push(this.studentParts);
     // 隐身中的学生单独一组半透明实例（同一个 InstancedMesh 没法逐实例改透明度）
