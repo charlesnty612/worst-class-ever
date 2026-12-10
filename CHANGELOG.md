@@ -15,6 +15,7 @@
   6. 创可贴是横躺的浅色方块（正面像一根灰杠）→ 改为斜贴（`rotateZ(0.32)`）的胶布 + 白垫两块盒子合并（顶点色）；趴姿鞋尖扎进地板 → 鞋 pitch `-1.3` → `Math.PI`（脚背贴地、脚尖朝后、鞋底朝上），趴姿头 pitch `-0.6` → `-0.35`（脸更可见）。
 - **头顶高度放宽成一条带**：`standTop = look.height`（1.48~1.72）、`seatTop = 1.2 + (height-1.6)*0.55`、`crawlTop = 0.5 + (height-1.6)*0.25`；躯干高度按「头顶目标 − 头高」反推，低于 `minTorsoH=0.2` 兜底。**只画外观，不参与任何判定**：AI 可见性与粉笔命中仍用引擎常量。
 - `SceneRenderer` 过时注释更新为「学生：一组 InstancedMesh 部件……其中脸 / 发 / 躯干 / 鞋 / 眼镜各是一组变体网格（外观按 id 哈希决定）」。
+- `vite.config.ts` 新增 `base: './'`：构建命令不必再手打 `--base=./`（忘了打会产出绝对路径资源、线上白屏）。不带参数的构建产物与线上完全一致（`assets/index-CZicSFy3.js`，964.47 kB / gzip 264.77 kB），dev 服务器冒烟通过（入口 `/src/main.tsx` HTTP 200），故未重新部署。
 
 ### 不做（理由 + 归属）
 - 不改 `GameEngine` 与任何玩法数值：动画仍全部由渲染层按位置差与时间推导，不读 `activeTaskId` / `isPlayer` / `suspicionLevel`。
