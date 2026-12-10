@@ -269,7 +269,7 @@ function BottomHud() {
   );
 }
 
-function TeacherOverlays() {
+function TeacherOverlays({ compact = false }: { compact?: boolean }) {
   const hud = useHud(
     useShallow((s) => ({
       role: s.role,
@@ -285,12 +285,18 @@ function TeacherOverlays() {
           <div className='pointer-events-none fixed top-1/2 left-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 text-center text-xl leading-5 text-white/85'>
             +
           </div>
-          <div className='pointer-events-none fixed right-3 bottom-3 h-36 w-64 border border-red-400/60 bg-transparent font-mono text-[11px] text-red-300'>
+          {/* 边框位置必须与 SceneRenderer.blitCctv 的 CCTV_COMPACT（176 宽 / 距顶 60 / 距右 12）一致 */}
+          <div
+            className={
+              'pointer-events-none fixed border border-red-400/60 bg-transparent font-mono text-[11px] text-red-300 ' +
+              (compact ? 'top-[60px] right-3 h-[99px] w-[176px]' : 'right-3 bottom-3 h-36 w-64')
+            }
+          >
             <div className='flex justify-between bg-black/45 px-1.5 py-0.5'>
               <span>REC ● CCTV</span>
-              <span>双探头 3.5s 轮巡 · 8 Hz</span>
+              {!compact && <span>双探头 3.5s 轮巡 · 8 Hz</span>}
             </div>
-            <div className='absolute right-1 bottom-1 opacity-70'>256 × 144</div>
+            <div className='absolute right-1 bottom-1 opacity-70'>{compact ? '176 × 99' : '256 × 144'}</div>
           </div>
         </>
       )}
@@ -311,14 +317,114 @@ function TeacherOverlays() {
   );
 }
 
-export function HudOverlay() {
+/**
+ * 触屏紧凑版 HUD（D54）：四块面板合并成左上角一栏，把屏幕下方整片让给摇杆与按键。
+ * 道具数量 / 冷却在触屏按钮上显示，这里不重复。
+ */
+function CompactHud() {
+  const hud = useHud(
+    useShallow((s) => ({
+      role: s.role,
+      timeRemaining: s.timeRemaining,
+      score: s.score,
+      targetScore: s.targetScore,
+      taskName: s.taskName,
+      taskProgress: s.taskProgress,
+      suspicion: s.suspicion,
+      teacherStamina: s.teacherStamina,
+      posture: s.posture,
+      detentionTimer: s.detentionTimer,
+      escapeProgress: s.escapeProgress,
+      escapeWindow: s.escapeWindow,
+      teacherWriting: s.teacherWriting,
+      caughtCount: s.caughtCount,
+      activeName: s.activeName,
+      specialTask: s.specialTask,
+      teammates: s.teammates,
+      boardDutyRemaining: s.boardDutyRemaining,
+      boardWriteProgress: s.boardWriteProgress,
+      boardOverdue: s.boardOverdue,
+      chalkCooldown: s.chalkCooldown,
+      eraserCooldown: s.eraserCooldown,
+      flagged: s.flagged,
+    })),
+  );
+
+  const teacher = hud.role === 'teacher';
+
+  return (
+    <div className='pointer-events-none fixed top-3 left-3 max-w-[58vw] rounded-md bg-black/55 px-2.5 py-1.5 font-mono text-[12px] leading-snug text-white'>
+      <div>{'剩余 ' + hud.timeRemaining.toFixed(0) + 's · 捣蛋分 ' + hud.score + ' / ' + hud.targetScore}</div>
+
+      {teacher ? (
+        <>
+          <div className={hud.boardOverdue ? 'text-red-300' : hud.boardDutyRemaining <= 8 ? 'text-amber-300' : ''}>
+            {hud.boardOverdue ? '板书超时：回讲台按住 R' : '板书期限 ' + hud.boardDutyRemaining.toFixed(0) + 's'}
+          </div>
+          <div className='mt-1 h-2 w-full overflow-hidden rounded-full bg-white/20'>
+            <div className='h-full bg-emerald-400' style={{ width: hud.boardWriteProgress * 100 + '%' }} />
+          </div>
+          <div>{'体力 ' + hud.teacherStamina.toFixed(0) + ' / 100'}</div>
+          <div className='flex gap-3'>
+            <span className={hud.chalkCooldown <= 0 ? 'text-emerald-300' : 'text-white/50'}>
+              {'粉笔 ' + (hud.chalkCooldown <= 0 ? '就绪' : hud.chalkCooldown.toFixed(1) + 's')}
+            </span>
+            <span className={hud.eraserCooldown <= 0 ? 'text-emerald-300' : 'text-white/50'}>
+              {'板擦 ' + (hud.eraserCooldown <= 0 ? '就绪' : hud.eraserCooldown.toFixed(1) + 's')}
+            </span>
+          </div>
+          <div className='opacity-85'>
+            {hud.flagged.length === 0
+              ? 'CCTV 暂无异常'
+              : '可疑 ' + hud.flagged.map((f) => f.seatNo + '号 ' + f.suspicion.toFixed(0) + '%').join(' · ')}
+          </div>
+        </>
+      ) : (
+        <>
+          <div>{'当前 ' + hud.activeName + ' · ' + POSTURE_LABEL[hud.posture] + ' · 被抓 ' + hud.caughtCount}</div>
+          <div>{'暴露度 ' + hud.suspicion.toFixed(0) + '% · 老师体力 ' + hud.teacherStamina.toFixed(0)}</div>
+          <div className='relative mt-1 h-2 w-full overflow-hidden rounded-full bg-white/20'>
+            <div
+              className={'h-full ' + exposureColor(hud.suspicion)}
+              style={{ width: Math.min(100, hud.suspicion) + '%' }}
+            />
+            <div className='absolute top-0 left-[60%] h-full w-0.5 bg-white/70' />
+          </div>
+          {hud.teacherWriting && <div className='text-emerald-300'>老师写板书中（安全窗口）</div>}
+          <div>{hud.taskName + ' ' + hud.taskProgress.toFixed(0) + '%'}</div>
+          {hud.specialTask && (
+            <div className='text-amber-200'>
+              {hud.specialTask.name + (hud.specialTask.progress > 0 ? ' ' + (hud.specialTask.progress * 100).toFixed(0) + '%' : '')}
+            </div>
+          )}
+          {hud.posture === 'detention' && (
+            <div className='text-amber-400'>
+              {'罚站 ' + hud.detentionTimer.toFixed(0) + 's · ' + (hud.escapeWindow ? '按住 E 开溜' : '等老师写板书')}
+            </div>
+          )}
+          <div className='opacity-85'>
+            {hud.teammates.map((t) => t.name + (t.isActive ? '(你)' : '') + ' ' + POSTURE_LABEL[t.posture]).join(' · ')}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function HudOverlay({ compact = false }: { compact?: boolean }) {
   return (
     <>
-      <TopLeftHud />
-      <TopRightHud />
-      <TopCenterHud />
-      <BottomHud />
-      <TeacherOverlays />
+      {compact ? (
+        <CompactHud />
+      ) : (
+        <>
+          <TopLeftHud />
+          <TopRightHud />
+          <TopCenterHud />
+          <BottomHud />
+        </>
+      )}
+      <TeacherOverlays compact={compact} />
     </>
   );
 }

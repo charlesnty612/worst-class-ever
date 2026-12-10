@@ -46,6 +46,8 @@ const GradeShader = {
 export interface PostFx {
   render(scene: THREE.Scene, camera: THREE.Camera): void;
   setSize(width: number, height: number): void;
+  /** 关掉泛光：移动端 GPU 跑不起半浮点 MSAA + Bloom 全屏 pass（D54） */
+  setBloomEnabled(enabled: boolean): void;
   dispose(): void;
 }
 
@@ -74,6 +76,7 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   composer.addPass(grade);
   composer.addPass(output);
 
+
   return {
     render(s, c) {
       renderPass.scene = s;
@@ -82,6 +85,9 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
     },
     setSize(width, height) {
       composer.setSize(width, height);
+    },
+    setBloomEnabled(enabled) {
+      bloom.enabled = enabled;
     },
     dispose() {
       bloom.dispose();

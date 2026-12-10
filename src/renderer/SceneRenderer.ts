@@ -75,6 +75,9 @@ const PROJECTILE_SCALE: Record<ProjectileType, number> = {
   note: 0.06,
 };
 
+/** 触屏布局下 CCTV 小窗的逻辑宽度与距顶偏移（与 HudOverlay 的边框一致） */
+const CCTV_COMPACT = { width: 176, top: 60 };
+
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const vDir = new THREE.Vector3();
 
@@ -114,6 +117,7 @@ export class SceneRenderer {
   private cctvLastMs = -Infinity;
   private cctvSwitchMs = -Infinity;
   private cctvFeedIndex = 0;
+  private cctvCompact = false;
   private readonly solidStudents: StudentView[] = [];
   private readonly ghostStudents: StudentView[] = [];
 
@@ -269,9 +273,29 @@ export class SceneRenderer {
 
   setSize(width: number, height: number): void {
     this.renderer.setSize(width, height, false);
-    this.camera.aspect = width / Math.max(height, 1);
+    const aspect = width / Math.max(height, 1);
+    this.camera.aspect = aspect;
+    // 竖屏/窄屏下固定 70° 纵向 FOV 会把横向视野压到约 39°（以椅背看世界）；
+    // 按目标横向 80° 反推纵向 FOV，上限 100° 防广角畸变（D54）。
+    if (aspect < 1) {
+      const targetHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(40)) / aspect);
+      this.camera.fov = THREE.MathUtils.radToDeg(Math.min(targetHalf * 2, THREE.MathUtils.degToRad(100)));
+    } else {
+      this.camera.fov = 70;
+    }
     this.camera.updateProjectionMatrix();
     this.postFx.setSize(width, height);
+  }
+
+  /** 移动渲染策略（D54）：压 DPR 上限（按逻辑像素算的回退尺寸会变小）并可关泛光。 */
+  setQuality(dprCap: number, bloomEnabled: boolean): void {
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+    this.postFx.setBloomEnabled(bloomEnabled);
+  }
+
+  /** 触屏布局：CCTV 小窗缩小并移到右上（D54）。 */
+  setCctvCompact(compact: boolean): void {
+    this.cctvCompact = compact;
   }
 
   private renderCctv(feeds: readonly CctvFeedView[], nowMs: number): void {
@@ -302,10 +326,12 @@ export class SceneRenderer {
   /** 把 8Hz 更新的纹理每个主帧贴到右下角，避免闪烁。 */
   private blitCctv(): void {
     const size = this.renderer.getSize(this.cctvSize);
-    const width = Math.min(CCTV.width, Math.max(1, size.x - 24));
+    // 触屏布局：小窗缩到 176×99 并挪到右上（暂停键下方），避开右下按键簇（D54）。
+    // HudOverlay 的红色边框用同一组数字（距顶 60 / 距右 12），两边必须一起改。
+    const width = Math.min(this.cctvCompact ? CCTV_COMPACT.width : CCTV.width, Math.max(1, size.x - 24));
     const height = width * (CCTV.height / CCTV.width);
     const x = Math.max(12, size.x - width - 12);
-    const y = 12;
+    const y = this.cctvCompact ? Math.max(12, size.y - CCTV_COMPACT.top - height) : 12;
     const viewport = this.renderer.getViewport(this.cctvViewport);
     const scissor = this.renderer.getScissor(this.cctvScissor);
     const scissorTest = this.renderer.getScissorTest();

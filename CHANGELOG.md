@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## 未发布 — 移动端触屏适配（D54，2026-12-10）
+
+### 新增
+- **触屏操作**（`src/renderer/touch.ts` + `src/components/TouchControls.tsx`）：左下摇杆移动、全屏拖动区转视角（未拖动的轻点＝投掷，与降级模式左键同一套 2px 仲裁）、右下按键簇、右上暂停。学生端 8 键（E 按住 / F / C / Q 按住 / 笔记按住 / G / 切人 / 空格按住）+ 5 个道具按钮；老师端 7 键（粉笔 / 板擦 / E / R 按住 / 冲刺按住 / 1 / 2）。
+- `InputController` 触摸通道：`setTouchMove` / `setTouchHold` / `setTouchNote` / `pressTouch` / `applyTouchDrag` / `endTouchDrag` / `setTouchMode`；`snapshot()` 中摇杆与键位取更极端者（桌面端摇杆恒 0，零影响）；`pointercancel` 不算投掷。
+- **紧凑版 HUD**（`HudOverlay compact`）：触屏下四块面板合并为左上角一栏，道具数量改由触屏按钮显示；CCTV 小窗缩到 176×99 并移到右上（与 `SceneRenderer.CCTV_COMPACT` 同步）。
+- **移动渲染策略**：触屏设备 DPR 上限 1.5、关闭泛光；竖屏按目标横向 80° 反推纵向 FOV（上限 100°，避免固定 70° 纵向 FOV 在窄屏把横向视野压到约 39°）。
+- `index.html`：`viewport-fit=cover` / `user-scalable=no` 与移动 Web App meta；`index.css`：禁下拉刷新 / 长按选中 / 双击缩放，`100dvh`，道具条竖屏 3+2 两行、横屏一行。
+
+### 不做（理由 + 归属）
+- 触屏专属平衡调整（速度曲线、辅助瞄准）：引擎对移动向量归一化，触屏与键鼠等价，改数值会动标定（D37）⇒ 视真机试玩反馈再定。
+- 竖屏专用布局：竖屏只保证能玩（FOV 补偿），推荐横屏（manifest `orientation: landscape`）。
+- 桌面端 `PointerLock` 路径与降级模式：未改动。
+
+### 验证
+- 新增 `tests/touch.test.ts` 22 项（摇杆数学 7 + 触屏通道 15）。突变验证 4 处：去掉死区 → 「中心与死区内输出 0」红；摇杆 y 符号取反 → 4 项红；`endTouchDrag` 忽略 `tap` 参数 → 「pointercancel 不算投掷」红；`snapshot` 忽略摇杆 → 3 项红；全部恢复后 25/25 绿（含 `tests/input.test.ts` 3 项）。
+- 全量回归 **185/185**（原 163 + 新 22）；`npx tsc --noEmit` 干净；`vite build --base=./` 通过。
+- 标定未变（与 PR #1 修正后基线逐项一致）：matchsim 躺平 5640,5640,5920,5800,6280,4920,3440,5320 / 谨慎 6240,7760,7480,7840,7480,7880,7080,6560 / 不谨慎 9840,9360,10680,9640,9400,9520,10080,9840；teachersim 32 局 22:10、backDone 637/1872、itemUses smoke 156 / plane 76 / flash 25；calibrate-teacher perfect 3/8（118s）、human 5/8（208s）；slice2 switches=52 rescues=36、items=118 smokes=42。
+- **真浏览器触屏仿真**（桌面 Chromium + DevTools `390x844x3,mobile,touch` 与 `844x390x3,mobile,touch,landscape`，开发服务器）：
+  - 开始界面自动切到「进入教室（学生 · 触屏）」；画布缓冲 585×1266＝390×1.5（DPR 上限生效，设备 DPR 3）。
+  - 学生端：F 起身（seated→walking）、C 匍匐（seated→crawling）、摇杆右/左 dx ±0.98、匍匐后前推 dz −0.137 / 后推 dz +0.42、死区内不动、拖动区 yaw −0.27 / pitch −0.18 且不误投、道具按钮 itemsUsed +1、按住 E `interact=true` 松开即 false、暂停→回到开始界面→恢复后 `touchMode=true`。
+  - 老师端：粉笔 chalkThrown +1 且体力 75→57（−18）、板擦冷却 2.87s、冲刺 0.4s 移动 0.72m 且体力 −5、拖动转身 yaw π→2π 后 `facingBoard=true`、按住 R `isWritingBoard=true` 且板书进度 0.154、点名册冷却 34.9s、雷达冷却 24.9s。
+  - 布局：竖屏与横屏下摇杆 / 道具条 / 按键簇 / HUD / 暂停 / CCTV 边框两两无重叠、无出界、无滚动溢出；控制台无 error/warn。
+
+### 验证边界（重要）
+- 以上是**桌面 Chromium 的触屏仿真 + 合成 PointerEvent**，**不是真机**。iOS Safari / Android Chrome 的真实手势（多点触控、边缘返回、地址栏伸缩）、真机帧率与发热均未验证。
+- 触屏摇杆**不提供模拟速度**（引擎归一化移动向量），与键鼠等价；手感是否需要速度曲线要等真机试玩。
+- 仿真替身不等于真人胜率，6500 / 3000 目标分仍未经真人复核。
+
 ## 未发布 — PR #1 代码审查修复与三档处置（2026-12-09）
 
 ### 修复（代码审查 P0 / P1 / P2）

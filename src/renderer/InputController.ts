@@ -2,6 +2,8 @@ import { SEAT_FACING_YAW } from '../data/maps';
 import type { InputSnapshot } from '../core/GameEngine';
 
 const SENSITIVITY = 0.0022;
+/** 触摸拖动转视角灵敏度：略高于鼠标（手指移动距离比鼠标活动范围大） */
+const TOUCH_SENSITIVITY = 0.0045;
 const PITCH_LIMIT = 1.45;
 /** Tab 切人防抖（方案 §8：浏览器默认 Tab 跳焦点，playing 阶段全局 preventDefault + 400ms 冷却） */
 const SWITCH_DEBOUNCE_MS = 400;
@@ -41,6 +43,15 @@ export class InputController {
   onLockChange: ((locked: boolean, userInitiated: boolean) => void) | null = null;
   /** 降级模式：PointerLock 不可用时，按住左键拖动转视角 */
   onPause: (() => void) | null = null;
+  /**
+   * 触摸模式（D54）：手机浏览器没有 PointerLock，触摸版控件直接驱动同一份状态。
+   * 摇杆走连续值（引擎 forward/strafe 本就是浮点，归一化后等价），拖动区转视角与
+   * 降级模式共用 fallback 拖动仲裁（拖动 >2px 不误触发投掷）。
+   */
+  touchMode = false;
+  /** 触摸摇杆连续值，[-1, 1]，由 TouchControls 写、snapshot() 读（与键位取「更极端」的那个） */
+  touchMoveX = 0;
+  touchMoveY = 0;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly keys = new Set<string>();
@@ -60,6 +71,8 @@ export class InputController {
   private fallbackPrimaryDown = false;
   private fallbackDragged = false;
   private fallbackDragDistance = 0;
+  private touchDragged = false;
+  private touchDragDistance = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -78,9 +91,9 @@ export class InputController {
     return document.pointerLockElement === this.canvas;
   }
 
-  /** 是否有输入生效（锁定或降级模式）。 */
+  /** 是否有输入生效（锁定 / 降级 / 触摸模式）。 */
   get active(): boolean {
-    return this.locked || this.fallback;
+    return this.locked || this.fallback || this.touchMode;
   }
 
   activateFallback(): void {
@@ -91,6 +104,69 @@ export class InputController {
   deactivateFallback(): void {
     this.fallback = false;
     this.clearHeld();
+  }
+
+  /** 触摸模式开关（D54）：关掉时停掉摇杆并清空全部按住状态，防手指滑出后卡住。 */
+  setTouchMode(enabled: boolean): void {
+    this.touchMode = enabled;
+    if (!enabled) {
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      this.clearHeld();
+    }
+  }
+
+  /** TouchControls 摇杆写入（归一化后 x=strafe 右正、y=forward 前正）。 */
+  setTouchMove(strafe: number, forward: number): void {
+    this.touchMoveX = Math.max(-1, Math.min(1, strafe));
+    this.touchMoveY = Math.max(-1, Math.min(1, forward));
+  }
+
+  /** 触摸按住类状态（E / Q / 空格 / 右键记笔记 / R 板书 / Shift 冲刺）。 */
+  setTouchHold(code: 'KeyE' | 'KeyQ' | 'Space' | 'KeyR' | 'ShiftLeft', down: boolean): void {
+    if (down) this.keys.add(code);
+    else this.keys.delete(code);
+    if (code === 'KeyE' && down) this.pendingArrest = true;
+  }
+
+  setTouchNote(down: boolean): void {
+    this.rightMouse = down;
+  }
+
+  /** 触摸一次性键（C 匍匐 / F 落座 / G 传纸条 / 道具槽 / 投掷；切人自带 400ms 防抖）。 */
+  pressTouch(code: 'KeyC' | 'KeyF' | 'KeyG' | 'Tab' | 'chalk' | 'eraser' | { itemSlot: number }): void {
+    if (code === 'KeyC') this.pendingCrawl = true;
+    else if (code === 'KeyF') this.pendingSit = true;
+    else if (code === 'KeyG') this.pendingPassNote = true;
+    else if (code === 'chalk') this.pendingChalk = true;
+    else if (code === 'eraser') this.pendingEraser = true;
+    else if (code === 'Tab') {
+      const now = performance.now();
+      if (now - this.lastSwitchAt >= SWITCH_DEBOUNCE_MS) {
+        this.lastSwitchAt = now;
+        this.pendingSwitch = true;
+      }
+    } else {
+      this.pendingItem = code.itemSlot;
+    }
+  }
+
+  /** 右侧拖动区转视角（TouchControls 以 pointermove 增量喂入，像素→弧度）。 */
+  applyTouchDrag(dx: number, dy: number): void {
+    this.touchDragDistance += Math.abs(dx) + Math.abs(dy);
+    if (this.touchDragDistance > 2) this.touchDragged = true;
+    this.yaw -= dx * TOUCH_SENSITIVITY;
+    this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch - dy * TOUCH_SENSITIVITY));
+  }
+
+  /**
+   * 拖动区抬手：没拖动过的轻点算一次投掷（与降级模式左键同款仲裁）。
+   * pointercancel 传 false——被系统手势打断的触摸不算「点了一下」。
+   */
+  endTouchDrag(tap = true): void {
+    if (tap && this.touchMode && !this.touchDragged) this.pendingChalk = true;
+    this.touchDragged = false;
+    this.touchDragDistance = 0;
   }
 
   /** 切人 / 被救回后把视角对齐到新角色。 */
@@ -121,9 +197,14 @@ export class InputController {
    */
   snapshot(): InputSnapshot {
     const k = this.keys;
+    const keyForward = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
+    const keyStrafe = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+    // 触摸摇杆是连续值：键盘给 -1/0/1 时与摇杆取更极端的那个（桌面端摇杆恒 0，零影响）
+    const pickExtreme = (key: number, touch: number): number =>
+      Math.abs(touch) > Math.abs(key) ? touch : key;
     const snap: InputSnapshot = {
-      forward: (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0),
-      strafe: (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
+      forward: pickExtreme(keyForward, this.touchMoveY),
+      strafe: pickExtreme(keyStrafe, this.touchMoveX),
       yaw: this.yaw,
       pitch: this.pitch,
       peek: k.has('KeyQ'),
@@ -175,6 +256,10 @@ export class InputController {
     this.pendingChalk = false;
     this.pendingEraser = false;
     this.pendingArrest = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchDragged = false;
+    this.touchDragDistance = 0;
     this.fallbackPrimaryDown = false;
     this.fallbackDragged = false;
     this.fallbackDragDistance = 0;
@@ -184,7 +269,7 @@ export class InputController {
     if (!this.active) return;
     if (HANDLED_KEYS.has(e.code)) e.preventDefault();
     if (e.repeat) return;
-    if (e.code === 'Escape' && this.fallback) {
+    if (e.code === 'Escape' && (this.fallback || this.touchMode)) {
       this.onPause?.();
       return;
     }

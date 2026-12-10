@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildColliders, buildDesks, SEAT_FACING_YAW } from './data/maps';
 import { BOARD_DUTY, TEACHERS } from './data/teachers';
 import { ITEMS, ITEM_SLOTS, TEACHER_ITEMS, TEACHER_ITEM_SLOTS, itemName } from './data/items';
@@ -10,10 +10,11 @@ import { CctvSystem } from './core/CctvSystem';
 import { InputController } from './renderer/InputController';
 import { SceneRenderer } from './renderer/SceneRenderer';
 import { HudOverlay, POSTURE_LABEL } from './components/HudOverlay';
+import { TouchControls } from './components/TouchControls';
 import { INITIAL_HUD, useHud, type HudState } from './store/hud';
 import type { DifficultyLevel, EngineEvent, StudentPosture } from './types/game';
 
-type PlayMode = 'idle' | 'locked' | 'fallback';
+type PlayMode = 'idle' | 'locked' | 'fallback' | 'touch';
 type PlayerRole = 'teacher' | 'prankster';
 
 interface MatchStats {
@@ -68,6 +69,14 @@ export default function App() {
   const [ended, setEnded] = useState<EndedState | null>(null);
   const targetScore = useHud((s) => s.targetScore);
   const hasMatchStarted = useHud((s) => s.timeRemaining < 239.9);
+  /** 触屏设备（手机 / 平板）：没有 PointerLock，走触屏控件（D54）。 */
+  const isTouch = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      (navigator.maxTouchPoints > 0 || 'ontouchstart' in window) &&
+      window.matchMedia?.('(pointer: coarse)').matches === true,
+    [],
+  );
 
   // 每开一局换一台新引擎；渲染循环只认 engineRef，不用重建渲染器
   useEffect(() => {
@@ -100,6 +109,7 @@ export default function App() {
     }
     input.onPause = () => {
       input.deactivateFallback();
+      input.setTouchMode(false);
       setMode('idle');
     };
 
@@ -119,6 +129,9 @@ export default function App() {
     };
 
     const resize = (): void => renderer.setSize(window.innerWidth, window.innerHeight);
+    // 移动渲染策略（D54）：触屏压 DPR 上限并关泛光，桌面端保持 2 / 开泛光；改完必须重算尺寸
+    renderer.setQuality(isTouch ? 1.5 : 2, !isTouch);
+    renderer.setCctvCompact(isTouch);
     resize();
     window.addEventListener('resize', resize);
 
@@ -377,6 +390,7 @@ export default function App() {
         if (engine.match.phase === 'ended' && !endedRef.current) {
           endedRef.current = true;
           input.deactivateFallback();
+          input.setTouchMode(false);
           input.exitLock();
           setMode('idle');
           setEnded({
@@ -501,6 +515,13 @@ export default function App() {
     setMode('fallback');
   };
 
+  /** 触屏进入：不需要 PointerLock，控件直接驱动同一份输入状态（D54）。 */
+  const enterTouch = (): void => {
+    resumeAudio();
+    inputRef.current?.setTouchMode(true);
+    setMode('touch');
+  };
+
   /** 换难度会重建引擎（等于重开一局）。 */
   const selectDifficulty = (next: DifficultyLevel): void => {
     if (next === difficulty) return;
@@ -508,6 +529,7 @@ export default function App() {
     setDifficulty(next);
     setMode('idle');
     inputRef.current?.deactivateFallback();
+    inputRef.current?.setTouchMode(false);
   };
 
   const selectRole = (next: PlayerRole): void => {
@@ -516,6 +538,7 @@ export default function App() {
     setRole(next);
     setMode('idle');
     inputRef.current?.deactivateFallback();
+    inputRef.current?.setTouchMode(false);
     setMatchKey((k) => k + 1);
   };
 
@@ -529,7 +552,14 @@ export default function App() {
     <>
       <canvas ref={canvasRef} className='block h-screen w-screen' />
 
-      <HudOverlay />
+      <HudOverlay compact={mode === 'touch'} />
+
+      {!ended && mode === 'touch' && inputRef.current && (
+        <TouchControls
+          input={inputRef.current}
+          onPause={() => inputRef.current?.onPause?.()}
+        />
+      )}
 
       {toast && (
         <div className='pointer-events-none fixed bottom-32 left-1/2 -translate-x-1/2 rounded bg-red-700/90 px-4 py-2 text-[14px] text-white'>
@@ -656,66 +686,85 @@ export default function App() {
       )}
 
       {!ended && mode === 'idle' && (
-        <div className='fixed inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-[15px] text-white'>
-          <div className='text-xl font-semibold'>我带过的最差一届 · v1.0.1</div>
-          <div className='max-w-xl text-center text-[13px] opacity-85'>
-            {role === 'teacher'
-              ? '目标：阻止 4 名 AI 捣蛋学生在下课前拿到 ' + targetScore + ' 分。观察人群、监控可疑座位、避免误抓，并按时写板书恢复体力。'
-              : '目标：下课前团队攒够 ' + targetScore + ' 捣蛋分。你是 4 名捣蛋学生之一，另外 3 名是 AI 队友——光靠他们不够，你必须自己出力。'}
-          </div>
-          <div className='flex gap-2'>
-            {DIFFICULTY_ORDER.map((d) => (
+        <div className='fixed inset-0 flex flex-col items-center overflow-y-auto bg-black/60 px-4 py-6 text-[15px] text-white'>
+          {/* my-auto：内容放得下就居中，放不下（横屏手机）能从顶部滚起，不会被裁掉 */}
+          <div className='my-auto flex flex-col items-center gap-3'>
+            <div className='text-xl font-semibold'>我带过的最差一届 · v1.0.1</div>
+            <div className='max-w-xl text-center text-[13px] opacity-85'>
+              {role === 'teacher'
+                ? '目标：阻止 4 名 AI 捣蛋学生在下课前拿到 ' + targetScore + ' 分。观察人群、监控可疑座位、避免误抓，并按时写板书恢复体力。'
+                : '目标：下课前团队攒够 ' + targetScore + ' 捣蛋分。你是 4 名捣蛋学生之一，另外 3 名是 AI 队友——光靠他们不够，你必须自己出力。'}
+            </div>
+            <div className='flex flex-wrap justify-center gap-2'>
+              {DIFFICULTY_ORDER.map((d) => (
+                <button
+                  key={d}
+                  type='button'
+                  onClick={() => selectDifficulty(d)}
+                  className={'cursor-pointer rounded-md border px-3 text-[13px] ' + (isTouch ? 'py-3' : 'py-1.5') + ' ' + (difficulty === d ? 'border-emerald-300 bg-emerald-700 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
+                >
+                  {TEACHERS[d].name}
+                </button>
+              ))}
+            </div>
+            <div className='flex flex-wrap justify-center gap-2'>
               <button
-                key={d}
                 type='button'
-                onClick={() => selectDifficulty(d)}
-                className={'cursor-pointer rounded-md border px-3 py-1.5 text-[13px] ' + (difficulty === d ? 'border-emerald-300 bg-emerald-700 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
+                onClick={() => selectRole('prankster')}
+                className={'cursor-pointer rounded-md border px-4 text-[14px] ' + (isTouch ? 'py-3' : 'py-2') + ' ' + (role === 'prankster' ? 'border-sky-300 bg-sky-600 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
               >
-                {TEACHERS[d].name}
+                扮演捣蛋学生
               </button>
-            ))}
-          </div>
-          <div className='flex gap-2'>
-            <button
-              type='button'
-              onClick={() => selectRole('prankster')}
-              className={'cursor-pointer rounded-md border px-4 py-2 text-[14px] ' + (role === 'prankster' ? 'border-sky-300 bg-sky-600 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
-            >
-              扮演捣蛋学生
-            </button>
-            <button
-              type='button'
-              onClick={() => selectRole('teacher')}
-              className={'cursor-pointer rounded-md border px-4 py-2 text-[14px] ' + (role === 'teacher' ? 'border-amber-300 bg-amber-700 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
-            >
-              扮演严厉老师
-            </button>
-          </div>
-          {hasMatchStarted && (
-            <div className='text-[12px] text-amber-300'>切换阵营或难度会放弃当前对局并重新开课</div>
-          )}
-          <button
-            type='button'
-            disabled={!canResume}
-            onClick={() => {
-              resumeAudio();
-              inputRef.current?.requestLock();
-            }}
-            className={'rounded-md border-none px-6 py-2.5 text-base text-white ' + (canResume ? 'cursor-pointer bg-sky-600' : 'cursor-not-allowed bg-neutral-600')}
-          >
-            {canResume ? (role === 'teacher' ? '点击进入教室（老师）' : '点击进入教室（学生）') : '请稍候…'}
-          </button>
-          <button
-            type='button'
-            onClick={enterFallback}
-            className='cursor-pointer rounded-md border border-neutral-500 bg-transparent px-4 py-2 text-[13px] text-neutral-200'
-          >
-            不锁定鼠标进入（按住左键拖动转视角）
-          </button>
-          <div className='max-w-2xl text-center text-[13px] opacity-85'>
-            {role === 'teacher'
-              ? 'WASD 移动 · Shift 冲刺 · 左键粉笔 · 右键黑板擦 · E 逮捕被击晕者 · 面向黑板按住 R 板书 · 1 点名册 · 2 声源雷达 · ESC 暂停'
-              : 'WASD 移动 · F 落座/起身 · C 匍匐/起身 · Q 微探头 · E 偷吃/开溜/拍肩救人 · 右键记笔记 · Tab 切人 · G 写/传纸条 · 1~5 道具 · ESC 暂停'}
+              <button
+                type='button'
+                onClick={() => selectRole('teacher')}
+                className={'cursor-pointer rounded-md border px-4 text-[14px] ' + (isTouch ? 'py-3' : 'py-2') + ' ' + (role === 'teacher' ? 'border-amber-300 bg-amber-700 text-white' : 'border-neutral-500 bg-transparent text-neutral-200')}
+              >
+                扮演严厉老师
+              </button>
+            </div>
+            {hasMatchStarted && (
+              <div className='text-[12px] text-amber-300'>切换阵营或难度会放弃当前对局并重新开课</div>
+            )}
+            {isTouch ? (
+              <button
+                type='button'
+                onClick={enterTouch}
+                className='cursor-pointer rounded-md border-none bg-sky-600 px-6 py-3 text-base text-white'
+              >
+                {role === 'teacher' ? '进入教室（老师 · 触屏）' : '进入教室（学生 · 触屏）'}
+              </button>
+            ) : (
+              <>
+                <button
+                  type='button'
+                  disabled={!canResume}
+                  onClick={() => {
+                    resumeAudio();
+                    inputRef.current?.requestLock();
+                  }}
+                  className={'rounded-md border-none px-6 py-2.5 text-base text-white ' + (canResume ? 'cursor-pointer bg-sky-600' : 'cursor-not-allowed bg-neutral-600')}
+                >
+                  {canResume ? (role === 'teacher' ? '点击进入教室（老师）' : '点击进入教室（学生）') : '请稍候…'}
+                </button>
+                <button
+                  type='button'
+                  onClick={enterFallback}
+                  className='cursor-pointer rounded-md border border-neutral-500 bg-transparent px-4 py-2 text-[13px] text-neutral-200'
+                >
+                  不锁定鼠标进入（按住左键拖动转视角）
+                </button>
+              </>
+            )}
+            <div className='max-w-2xl text-center text-[13px] opacity-85'>
+              {isTouch
+                ? role === 'teacher'
+                  ? '左下摇杆移动 · 右侧拖动转视角（轻点＝扔粉笔）· 右下：粉笔 / 板擦 / E 逮捕 / 按住 R 板书（须面向黑板）/ 冲刺 / 1 点名册 / 2 雷达 · 右上暂停'
+                  : '左下摇杆移动 · 右侧拖动转视角 · 右下：按住 E 偷吃/开溜/救人 · F 落座/起身 · C 匍匐 · 按住 Q 探头 · 按住笔记 · G 纸条 · 切人 · 按住空格反省 · 摇杆上方 5 个道具 · 右上暂停'
+                : role === 'teacher'
+                  ? 'WASD 移动 · Shift 冲刺 · 左键粉笔 · 右键黑板擦 · E 逮捕被击晕者 · 面向黑板按住 R 板书 · 1 点名册 · 2 声源雷达 · ESC 暂停'
+                  : 'WASD 移动 · F 落座/起身 · C 匍匐/起身 · Q 微探头 · E 偷吃/开溜/拍肩救人 · 右键记笔记 · Tab 切人 · G 写/传纸条 · 1~5 道具 · ESC 暂停'}
+            </div>
           </div>
         </div>
       )}
