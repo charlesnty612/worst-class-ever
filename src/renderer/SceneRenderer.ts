@@ -3,7 +3,6 @@ import { CCTV } from '../data/teachers';
 import { buildClassroom } from './ClassroomBuilder';
 import { buildOffice, type OfficeView } from './OfficeBuilder';
 import { buildDesks } from './DeskInstancer';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type {
   ColliderBox,
   DeskDef,
@@ -20,6 +19,7 @@ import {
   type StudentParts,
   type StudentView,
 } from './characters';
+import { createTeacherFigure, type TeacherFigure } from './teacherFigure';
 import { createProjectileKit, createSmokePuffs, type ProjectileKit, type SmokePuffs } from './effects';
 import { createPostFx, type PostFx } from './postfx';
 
@@ -86,8 +86,7 @@ export class SceneRenderer {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
 
-  private readonly teacherGroup = new THREE.Group();
-  private readonly teacherArm: THREE.Mesh;
+  private readonly teacher: TeacherFigure;
   private readonly studentParts: StudentParts;
   private readonly ghostParts: StudentParts;
   private readonly office: OfficeView;
@@ -174,8 +173,9 @@ export class SceneRenderer {
     this.disposables.push({ dispose: buildClassroom(this.scene, colliders) });
     this.disposables.push({ dispose: buildDesks(this.scene, desks) });
 
-    this.teacherArm = this.buildTeacher();
-    this.scene.add(this.teacherGroup);
+    this.teacher = createTeacherFigure();
+    this.scene.add(this.teacher.group);
+    this.disposables.push(this.teacher);
 
     // 学生：6 个 InstancedMesh（躯干 / 头 / 头发 / 手臂 / 腿 / 鞋）画完整个教室的人
     this.studentParts = createStudentParts(this.scene, STUDENT_POOL);
@@ -228,49 +228,6 @@ export class SceneRenderer {
     this.disposables.push(this.postFx);
   }
 
-  /**
-   * 程序化老师：西装 + 衬衫领口 + 头 / 头发 / 眼镜 / 鼻子 + 双臂 + 腿鞋。
-   * **正面朝 -z**，与引擎的朝向约定一致（forward = (-sin yaw, -cos yaw)）；
-   * 鼻子与眼镜是给玩家判断「背身 / 回头」用的朝向标记，**不能删**。
-   */
-  private buildTeacher(): THREE.Mesh {
-    const suit = new THREE.MeshStandardMaterial({ color: 0x33415c, roughness: 0.75 });
-    const shirt = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.8 });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xe8c39e, roughness: 0.8 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.7 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x241c18, roughness: 0.85 });
-    this.disposables.push(suit, shirt, skin, dark, hairMat);
-
-    const add = (
-      geo: THREE.BufferGeometry,
-      mat: THREE.Material,
-      x: number,
-      y: number,
-      z: number,
-    ): THREE.Mesh => {
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.disposables.push(geo);
-      this.teacherGroup.add(mesh);
-      return mesh;
-    };
-
-    for (const sx of [-0.1, 0.1]) {
-      add(new RoundedBoxGeometry(0.16, 0.82, 0.18, 2, 0.05), dark, sx, 0.41, 0);
-      add(new RoundedBoxGeometry(0.16, 0.08, 0.26, 2, 0.03), dark, sx, 0.04, -0.03);
-    }
-    add(new RoundedBoxGeometry(0.46, 0.62, 0.26, 3, 0.07), suit, 0, 1.13, 0);
-    add(new THREE.BoxGeometry(0.14, 0.3, 0.02), shirt, 0, 1.26, -0.135);
-    add(new THREE.SphereGeometry(0.17, 20, 16), skin, 0, 1.6, 0);
-    add(new THREE.SphereGeometry(0.178, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat, 0, 1.61, 0.012);
-    add(new THREE.BoxGeometry(0.26, 0.05, 0.02), dark, 0, 1.63, -0.165);
-    add(new THREE.BoxGeometry(0.06, 0.06, 0.09), skin, 0, 1.58, -0.19);
-    add(new RoundedBoxGeometry(0.11, 0.52, 0.11, 2, 0.04), suit, -0.29, 1.16, 0);
-    return add(new RoundedBoxGeometry(0.11, 0.52, 0.11, 2, 0.04), suit, 0.29, 1.2, -0.02);
-  }
-
   setSize(width: number, height: number): void {
     this.renderer.setSize(width, height, false);
     const aspect = width / Math.max(height, 1);
@@ -313,11 +270,11 @@ export class SceneRenderer {
       this.cctvCamera.position.set(feed.position.x, feed.position.y, feed.position.z);
       this.cctvCamera.rotation.set(feed.pitch, feed.yaw, 0);
       this.renderer.setRenderTarget(this.cctvTarget);
-      const teacherVisible = this.teacherGroup.visible;
+      const teacherVisible = this.teacher.group.visible;
       // 第一人称主画面隐藏玩家老师身体，但监控里应能看到讲台上的老师。
-      this.teacherGroup.visible = true;
+      this.teacher.group.visible = true;
       this.renderer.render(this.scene, this.cctvCamera);
-      this.teacherGroup.visible = teacherVisible;
+      this.teacher.group.visible = teacherVisible;
       this.renderer.setRenderTarget(null);
     }
     this.blitCctv();
@@ -351,12 +308,8 @@ export class SceneRenderer {
     this.camera.rotation.set(view.pitch, view.yaw, 0);
 
     const t = view.teacher;
-    this.teacherGroup.visible = t.visible;
-    this.teacherGroup.position.set(t.position.x, t.position.y, t.position.z);
-    this.teacherGroup.rotation.y = t.rotationY;
-    // 写板书时抬手
-    this.teacherArm.rotation.x = t.isWritingBoard ? -2.1 : 0;
-    this.teacherArm.position.y = t.isWritingBoard ? 1.42 : 1.2;
+    this.teacher.group.visible = t.visible;
+    this.teacher.update(t.position, t.rotationY, t.isWritingBoard, view.time);
 
     // 隐身的进幽灵组，其余照常（复用缓冲区避免每帧两次 filter 分配）
     this.solidStudents.length = 0;
@@ -366,8 +319,8 @@ export class SceneRenderer {
       if (st.invisible) this.ghostStudents.push(st);
       else this.solidStudents.push(st);
     }
-    updateStudentParts(this.studentParts, this.solidStudents, view.disguisePranksters, STUDENT_POOL);
-    updateStudentParts(this.ghostParts, this.ghostStudents, view.disguisePranksters, GHOST_POOL);
+    updateStudentParts(this.studentParts, this.solidStudents, view.disguisePranksters, STUDENT_POOL, view.time);
+    updateStudentParts(this.ghostParts, this.ghostStudents, view.disguisePranksters, GHOST_POOL, view.time);
 
     this.office.update(view.doors);
 
