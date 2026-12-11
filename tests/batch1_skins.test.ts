@@ -302,6 +302,32 @@ describe('批1 学生特有（S1 奶娃 / S3 大肥鱼；S2 除外——主动�
     expect(loud).toEqual([54]);
   });
 
+  it('纸条声波不串味：Tab 切人再切回，承载者仍 54；非承载者恒 45（不得白拿 +9）', () => {
+    // 承载者 p0 写完 → 切到队友推一 tick（覆盖掉速率缓存）→ 切回 p0 传出：必须仍按当前控制者判定
+    const e = new GameEngine({ ...TEAM_CONFIG, teacherAI: false, teammateAI: false, seed: 1, studentSkin: 'fish' });
+    e.step({ ...IDLE_INPUT, passNote: true });
+    steps(e, 100);
+    expect(e.drainEvents().some((ev) => ev.type === 'note_written')).toBe(true);
+    expect(e.activeStudent.id).toBe('stu_p0');
+    expect(e.switchToNext()).toBe(true);
+    expect(e.activeStudent.id).not.toBe('stu_p0');
+    steps(e, 1);
+    while (e.activeStudent.id !== 'stu_p0') expect(e.switchToNext()).toBe(true);
+    expect(captureLoudness(e, () => e.step({ ...IDLE_INPUT, passNote: true }))).toEqual([54]);
+    // 反向：队友写完 → 切到承载者推一 tick → 切回队友同一 tick 传出：必须 45，不得白拿 +9
+    const e2 = new GameEngine({ ...TEAM_CONFIG, teacherAI: false, teammateAI: false, seed: 1, studentSkin: 'fish' });
+    expect(e2.switchToNext()).toBe(true);
+    const mate = e2.activeStudent;
+    expect(mate.id).not.toBe('stu_p0');
+    e2.step({ ...IDLE_INPUT, passNote: true });
+    steps(e2, 130);
+    expect(e2.drainEvents().some((ev) => ev.type === 'note_written')).toBe(true);
+    while (e2.activeStudent.id !== 'stu_p0') expect(e2.switchToNext()).toBe(true);
+    steps(e2, 1);
+    while (e2.activeStudent.id !== mate.id) expect(e2.switchToNext()).toBe(true);
+    expect(captureLoudness(e2, () => e2.step({ ...IDLE_INPUT, passNote: true }))).toEqual([45]);
+  });
+
   it('S3 不加速位置任务：调包 3s / 午饭 5s 与经典款一致（fish 引擎内）', () => {
     const swap = studentEngine('fish');
     const ss = swap.activeStudent;

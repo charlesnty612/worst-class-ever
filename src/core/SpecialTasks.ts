@@ -49,9 +49,6 @@ export class SpecialTasks {
   private readonly notes = new Map<string, NoteState>();
   private readonly holds = new Map<string, HoldState>();
   private readonly done = new Map<string, number>();
-  /** 最近一次 tick 传入的纸条皮肤速率（notePress 与 tick 同 tick 先行，沿用同一份；仅玩家实体会被 tick 到） */
-  private noteRates?: NoteSkinRates;
-
   constructor(private readonly host: SpecialTaskHost) {}
 
   private noteState(s: StudentEntity): NoteState {
@@ -120,8 +117,13 @@ export class SpecialTasks {
     return best;
   }
 
-  /** 纸条交互（`G` 边沿）：没写就开写，写好了就传。 */
-  notePress(s: StudentEntity): void {
+  /**
+   * 纸条交互（`G` 边沿）：没写就开写，写好了就传。
+   * @param rates 当前控制者的纸条皮肤速率，由调用方按实体传入。
+   *   禁止用实例字段缓存：notePress 在同 tick 里先于 tick 执行，读缓存会拿到
+   *   「上一个被 tick 的实体」的速率 —— 2026-12-11 修复的串味缺陷（承载者切人回来丢 +9、非承载者白拿 +9）。
+   */
+  notePress(s: StudentEntity, rates?: NoteSkinRates): void {
     const def = SPECIAL_TASKS.note;
     const st = this.noteState(s);
     if (s.posture !== 'seated') return;
@@ -143,7 +145,7 @@ export class SpecialTasks {
     st.cooldown = def.cooldownSec ?? 0;
     this.bump(s, 'note');
     this.host.addScore(def.score);
-    this.host.emitSound(s.id, s.position, def.soundRadius ?? 4, (def.soundLoudness ?? 45) + (this.noteRates?.soundBonus ?? 0), 'note');
+    this.host.emitSound(s.id, s.position, def.soundRadius ?? 4, (def.soundLoudness ?? 45) + (rates?.soundBonus ?? 0), 'note');
     this.host.spawnNote(
       { x: s.position.x, y: s.position.y + 0.95, z: s.position.z },
       { x: target.position.x, y: target.position.y + 0.95, z: target.position.z },
@@ -163,7 +165,6 @@ export class SpecialTasks {
    * @param interact 该学生本 tick 是否按住 E（位置任务）
    */
   tick(s: StudentEntity, dt: number, interact: boolean, rates?: NoteSkinRates): void {
-    this.noteRates = rates;
     const ns = this.noteState(s);
     ns.cooldown = Math.max(0, ns.cooldown - dt);
     if (ns.writing) {

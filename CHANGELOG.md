@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## 未发布 — 双阵营三款选角 + 特有能力 + 抽象物种建模 + 随机昵称（D57，2026-12-11）
+
+### 变更（提交 `c626ce2`，另一会话实施；本轮只补留痕与修缺陷）
+- **选角**：学生侧奶娃 / 豆包拟人 / 大肥鱼，老师侧奶娃老师 / 豆包老师 / 大肥鱼老师；每款 = 全部通用能力 + 恰好 1 个特有能力，经典款只留给 NPC / AI；默认皮肤奶娃（`DEFAULT_SKIN_ID='baby'`）；改角 = 重开局；按阵营分别本地持久化（`worst-class-ever:skin:student:v1` / `:teacher:v1`），非法值经 `isSkinId` / `resolveSkinId` 回落。
+- **特有能力数值**（`src/data/characters.ts`）：学生奶娃 匍速 1.65 / 站速 2.55 / 手机速率 1.2 / 匍匐怀疑 ×0.75；豆包 哄人（最近罚站队友拘留 +5s、冷却 50s、自身位置发 decoy 70/6m）；大肥鱼 任务速率 ×1.25 + 声波 +9。老师奶娃 冲速 4.35 / 冲刺耗体 10.5/s / 粉笔冷却 0.6s；豆包 点名 3 人 / 冷却 25s / 额外 −15 体力；大肥鱼 板书回体 34/s / 完成段 3.2s / 步行 2.2 / 冲刺 3.95。
+- **门控**：`isSkinBearer(s)` = 学生模式 + `s.isPlayer` + `s.id==='stu_p0'`，AI 队友与 NPC 恒 classic。感知侧只给 `Visibility.suspicionRate` 加一个 `crawlingMult` 数值参数（`TeacherAI` / `CctvSystem` 传 `world.crawlingSuspicionMultFor(s)`），不新增身份字段。
+- **渲染**：学生物种走专用网格（`babyFace` / `babyHair` / `doubaoBob` / `fishHair` / `fishTail` / `belly` / `apron`），门控 `!disguisePranksters && !s.isActive && s.id==='stu_p0' && s.species!=='classic'`；`teacherFigure(skin)` 只换头附件 / 领口 / 肤发色 / 躯干膨胀，三款的鼻头与圆眼镜齐备；菜单预览 `skinPreview.ts` 每款一张 240×300 离屏快照。
+- **昵称**：`src/data/studentNames.ts` 24 人抽象池，开局按独立种子流 `mulberry32(nameSeed ^ 0x243f6a88)` 不放回抽名写入实体 `name`（不消耗主 rng）；老师模式 `studentDisplayLabel` 只给座位号。
+
+### 修复（本轮）
+- **纸条声波跨实体串味**（`src/core/SpecialTasks.ts` + `src/core/GameEngine.ts`）：`notePress` 读的实例字段 `noteRates` 由同 tick 里**后执行**的 `tick()` 写入，读到的其实是「上一个被 tick 的实体」的速率。实测双向坐实：① 大肥鱼写完纸条 → Tab 切到队友推一 tick → 切回按 G，传出声波 **45**（应为 54，丢 +9）；② 队友写完纸条 → 切到承载者推一 tick → 切回队友按 G，非承载者 **54**（应为 45，白拿 +9）。修法：删除实例字段，`notePress(s, rates)` 与 `tick(..., rates)` 都由引擎按当前实体传 `noteSkinRates(s)`（`updatePlayerStudent` 里算一次，两处共用）。
+- 新增回归用例 `tests/batch1_skins.test.ts`「纸条声波不串味：Tab 切人再切回，承载者仍 54；非承载者恒 45」：在缺陷版上实测变红（45≠54），反向用临时探针单独实测变红（54≠45，探针跑完即删）；修复后转绿。
+
+### 验证
+- `npx tsc --noEmit` 干净；全量回归 **283/283**（26 个测试文件；D57 提交时为 282/282，本轮 +1）。
+- 标定零漂移（与 D54 / D55 / D56 基线逐项一致）：matchsim 躺平 5640,5640,5920,5800,6280,4920,3440,5320 / 谨慎 6240,7760,7480,7840,7480,7880,7080,6560 / 不谨慎 9840,9360,10680,9640,9400,9520,10080,9840；teachersim 32 局 22:10、backDone 637/1872、itemUses smoke 156 / plane 76 / flash 25；calibrate-teacher perfect 3/8（118s）、human 5/8（208s）；slice2 switches=52 rescues=36、items=118 smokes=42。
+
+### 验证边界与已知偏差
+- **默认对局不再是标定过的 classic**：默认皮肤 = 奶娃，三套标定仍以 classic 为基线。批 3 标定里带皮肤的对局单列：学生侧 greedy 替身 classic 7/8、baby 7/8、doubao 5/8、fish 8/8；老师侧 perfect 替身 classic 5/8、baby 5/8、doubao 4/8、fish 5/8，human 替身 classic 3/8、baby 2/8、doubao 3/8、fish 1/8（胜场为老师胜）。
+- 菜单首屏 `App.tsx:78` 同步生成 6 张离屏快照（3 学生 + 3 老师，各建一个 WebGLRenderer 后 dispose）；低配机 / 移动端首屏阻塞**未实测**。
+- 设计文档与实现有两处不一致，本轮只记录、未改文档：① 2.3 写豆包围巾「学生模式染队友蓝」，实现始终用 `look.neckColor`（`characters.ts:628,634,697`），`tests/batch3_skins.test.ts:174` 断言红围巾仍在；② 4.7 数值表未列纸条传出 +9（实现为 54）。
+- D57 的验收证据（`_batch3_calibrate_round2_unified.log` 等探针日志与截图）仍在 worktree `.worktrees/feat-auto-20261211-7e8cd2f0` 的未跟踪文件里，未入库；删除该 worktree 前需先决定是否留档。
 ## 未发布 — 学生与老师改「抽象玩偶」风格 + 学生外观按 id 随机（D56，2026-12-11）
 
 ### 变更

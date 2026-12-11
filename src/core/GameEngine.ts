@@ -1123,8 +1123,9 @@ export class GameEngine implements World {
     // S2 豆姐哄人（边沿）：与纸条同级，在姿态处理之前判定（自由姿态才生效）
     if (input.useSkin) this.tryComfortTeammate(s);
     // 特殊任务（纸条 / 粉笔盒调包 / 偷午饭）：只对玩家开放（D43）
-    if (input.passNote) this.special.notePress(s);
-    this.special.tick(s, dt, input.interact, this.noteSkinRates(s));
+    const noteRates = this.noteSkinRates(s);
+    if (input.passNote) this.special.notePress(s, noteRates);
+    this.special.tick(s, dt, input.interact, noteRates);
 
     if (
       input.useItem >= 0 &&
