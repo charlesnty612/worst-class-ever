@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildColliders, buildDesks, SEAT_FACING_YAW } from './data/maps';
 import { BOARD_DUTY, TEACHERS } from './data/teachers';
-import { ITEMS, ITEM_SLOTS, TEACHER_ITEMS, TEACHER_ITEM_SLOTS, itemName } from './data/items';
+import { ITEMS, ITEM_EFFECT, ITEM_SLOTS, TEACHER_ITEMS, TEACHER_ITEM_SLOTS, itemName } from './data/items';
 import { SPECIAL_TASKS, TASKS } from './data/tasks';
+import { foodIndexFor, foodOf } from './data/foods';
 import { randomMatchSeed, studentDisplayLabel } from './data/studentNames';
 import {
   STUDENT_SKINS,
@@ -43,6 +44,8 @@ interface MatchStats {
   rollCalls: number;
   radars: number;
   sleepDarts: number;
+  musicBonus: number;
+  clamps: number;
 }
 
 interface EndedState {
@@ -71,6 +74,11 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
   const endedRef = useRef(false);
   const audioRef = useRef<AudioManager | null>(null);
+  /**
+   * 每人偷吃得手了几次（纯表现）：决定下一次吃哪种零食。
+   * 不进引擎——引擎的偷吃任务数值（时长 / 分数 / 声波）一个都不动。
+   */
+  const eatCountRef = useRef(new Map<string, number>());
   /** 画布 effect 里创建的 renderer 句柄：选角时即时切老师 figure（不必等下一帧）。 */
   const rendererRef = useRef<SceneRenderer | null>(null);
   const [studentSkin, setStudentSkin] = useState<SkinId>(() => readStoredSkin(SKIN_STORAGE_KEYS.student));
@@ -107,6 +115,7 @@ export default function App() {
     });
     engineRef.current = engine;
     endedRef.current = false;
+    eatCountRef.current = new Map();
     inputRef.current?.resetView(role === 'teacher' ? Math.PI : SEAT_FACING_YAW);
     useHud.setState({
       ...INITIAL_HUD,
@@ -168,6 +177,7 @@ export default function App() {
     let hudTimer = 0;
     let toastTimer = 0;
     let wasWriting = false;
+    let musicWasOn = false;
     let lastEngine: GameEngine | null = null;
 
     const showToast = (text: string): void => {
@@ -208,9 +218,22 @@ export default function App() {
         case 'switch_denied':
           return '没有可切换的自由队友';
         case 'item_used':
+          // 钳子不是投掷道具：夹没夹到人由 student_clamped / pliers_miss 提示
+          if (ev.item === 'pliers') return null;
           return teacherMode ? null : '扔出 ' + itemName(ev.item);
         case 'item_empty':
+          if (ev.item === 'pliers') return teacherMode ? null : '钳子还在老师办公室：去文件柜那儿拿';
           return teacherMode ? null : itemName(ev.item) + ' 用完了';
+        case 'phone_ping':
+          return null;
+        case 'pliers_taken':
+          return teacherMode ? null : '拿到钳子：次数无限，按 6 夹人';
+        case 'student_clamped':
+          return teacherMode
+            ? '有同学被夹住了'
+            : '夹住 ' + labelOf(engine, ev.targetId) + '：定身 ' + ITEM_EFFECT.pliersStunSec + ' 秒';
+        case 'pliers_miss':
+          return teacherMode ? null : '夹空了：附近没有同学';
         case 'smoke':
           return '烟雾弹起效：视线被挡住';
         case 'teacher_blind':
@@ -335,6 +358,16 @@ export default function App() {
         case 'chalk_swapped':
           if (!teacherMode) a.play('chalk_tick', studentPos(ev.studentId));
           break;
+        case 'phone_ping':
+          // 桌底玩手机：发消息的提示音（老师模式不播学生作案声，避免泄露方位）
+          if (!teacherMode) a.play('message', studentPos(ev.studentId), 0.7);
+          break;
+        case 'pliers_taken':
+          if (!teacherMode) a.play('pickup', studentPos(ev.studentId));
+          break;
+        case 'student_clamped':
+          a.play('clamp', studentPos(ev.targetId));
+          break;
         default:
           break;
       }
@@ -355,6 +388,10 @@ export default function App() {
         }
 
         for (const ev of engine.drainEvents()) {
+          if (ev.type === 'task_done' && ev.taskId === 'snack') {
+            // 偷吃得手一次：下一次换一种零食（第一次永远是干脆面）
+            eatCountRef.current.set(ev.studentId, (eatCountRef.current.get(ev.studentId) ?? 0) + 1);
+          }
           if (ev.type === 'switch_student' && engine.match.playerRole === 'prankster') {
             // 切人 / 被救回后把视角对齐到新角色
             const s = engine.findStudent(ev.studentId);
@@ -373,6 +410,14 @@ export default function App() {
         wasWriting = engine.teacher.isWritingBoard;
 
         audioRef.current?.setListener(engine.cameraEye(), input.yaw);
+
+        // 捣蛋音乐：学生模式开局 100 秒后起播；暂停 / 结算 / 老师模式一律停播
+        const musicWanted =
+          input.active && engine.match.phase === 'playing' && engine.mischiefMusicActive;
+        if (musicWanted && !musicWasOn) showToast('捣蛋音乐响起：每秒 +25 分');
+        musicWasOn = musicWanted;
+        if (musicWanted) audioRef.current?.startMusic();
+        else audioRef.current?.stopMusic();
         const s = engine.activeStudent;
         const teacherMode = engine.match.playerRole === 'teacher';
         const cctvFeeds = teacherMode
@@ -412,6 +457,7 @@ export default function App() {
             invisible: st.invisibleTimer > 0,
             // 批 2 物种标记：仅 stu_p0 本人带（引擎皮肤即外观皮肤，同源）；渲染层再按 disguise/isActive 关一次
             species: !teacherMode && st.id === 'stu_p0' ? engine.studentSkin : undefined,
+            food: foodIndexFor(eatCountRef.current.get(st.id) ?? 0),
           })),
           projectiles: engine.projectiles.active,
           smokes: engine.smokes,
@@ -465,7 +511,11 @@ export default function App() {
             timeRemaining: engine.match.timeRemaining,
             score: engine.match.prankScore,
             targetScore: engine.match.targetPrankScore,
-            taskName: teacherMode ? '—' : engine.taskName,
+            taskName: teacherMode
+              ? '—'
+              : engine.taskId === 'snack'
+                ? '偷吃' + foodOf(eatCountRef.current.get(s.id) ?? 0).name
+                : engine.taskName,
             taskProgress: teacherMode ? 0 : s.taskProgress,
             suspicion: teacherMode ? 0 : s.suspicionLevel,
             teacherStamina: engine.teacher.stamina,
@@ -482,6 +532,7 @@ export default function App() {
               name: ITEMS[id].name,
               left: s.inventory[id] ?? 0,
             })),
+            musicActive: engine.mischiefMusicActive,
             teacherItems: teacherMode
               ? TEACHER_ITEM_SLOTS.map((id) => ({
                   id,
@@ -669,6 +720,13 @@ export default function App() {
                     <td className='py-0.5 text-right'>{ended.stats.scoreByTask[id] ?? 0}</td>
                   </tr>
                 ))}
+                {ended.stats.musicBonus > 0 && (
+                  <tr>
+                    <td className='py-0.5'>捣蛋音乐加成</td>
+                    <td className='py-0.5 text-right'>—</td>
+                    <td className='py-0.5 text-right'>{ended.stats.musicBonus}</td>
+                  </tr>
+                )}
               </tbody>
             </table>
 

@@ -12,6 +12,7 @@ const ITEM_SHORT: Partial<Record<ItemId, string>> = {
   flashbang: '闪光弹',
   invisible_spray: '喷雾',
   sleep_dart: '麻醉针',
+  pliers: '钳子',
 };
 
 /**
@@ -237,7 +238,7 @@ export function TouchControls({ input, onPause }: TouchControlsProps) {
                 <TouchButton
                   key={it.id}
                   label={ITEM_SHORT[it.id] ?? it.name}
-                  hint={'×' + it.left}
+                  hint={Number.isFinite(it.left) ? '×' + it.left : '∞'}
                   disabled={it.left <= 0}
                   className='h-12 w-12'
                   small

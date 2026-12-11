@@ -12,11 +12,16 @@ function run(engine: GameEngine, seconds: number): void {
 }
 
 describe('学生新道具', () => {
-  it('开局发 5 件学生道具，槽位顺序固定', () => {
+  it('开局发 5 件学生道具、钳子要自己去办公室拿，槽位顺序固定', () => {
     const e = new GameEngine({ ...TEAM_CONFIG, teacherAI: false, teammateAI: false, seed: 1 });
-    expect(ITEM_SLOTS).toHaveLength(5);
+    expect(ITEM_SLOTS).toHaveLength(6);
+    expect(ITEM_SLOTS[5]).toBe('pliers');
     const s = e.activeStudent;
-    for (const id of ITEM_SLOTS) expect(s.inventory[id]).toBeGreaterThan(0);
+    for (const id of ITEM_SLOTS) {
+      if (id === 'pliers') continue;
+      expect(s.inventory[id]).toBeGreaterThan(0);
+    }
+    expect(s.inventory.pliers).toBeUndefined();
     expect(s.inventory.invisible_spray).toBe(1);
     expect(s.inventory.sleep_dart).toBe(1);
   });

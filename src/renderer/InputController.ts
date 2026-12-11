@@ -23,6 +23,7 @@ const HANDLED_KEYS = new Set([
   'Digit3',
   'Digit4',
   'Digit5',
+  'Digit6',
   'KeyG',
   'KeyX',
   'ShiftLeft',
@@ -30,7 +31,7 @@ const HANDLED_KEYS = new Set([
   'KeyR',
 ]);
 
-const ITEM_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4 };
+const ITEM_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5 };
 
 /**
  * 键鼠输入 + PointerLock 管理。

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CCTV } from '../data/teachers';
-import { buildClassroom } from './ClassroomBuilder';
+import { buildClassroom, type ClassroomView } from './ClassroomBuilder';
 import { buildOffice, type OfficeView } from './OfficeBuilder';
 import { buildDesks } from './DeskInstancer';
 import type {
@@ -22,6 +22,7 @@ import {
 import { createTeacherFigure, type TeacherFigure, type TeacherSkin } from './teacherFigure';
 import { createProjectileKit, createSmokePuffs, type ProjectileKit, type SmokePuffs } from './effects';
 import { createPostFx, type PostFx } from './postfx';
+import { foodGeometries, phoneGeometry } from './propGeometry';
 
 export type { StudentView };
 
@@ -47,6 +48,10 @@ export interface SceneView {
   radarPings: readonly RadarPing[];
   /** 引擎时间（秒），用来算圆环年龄 */
   time: number;
+  /** 钳子是否已被拿走（办公室文件柜上的模型隐藏） */
+  pliersTaken?: boolean;
+  /** 老师的午饭是否已被偷吃（饭盒里的饭菜清空，只剩空盒） */
+  lunchEaten?: boolean;
 }
 
 export interface CctvFeedView {
@@ -91,6 +96,7 @@ export class SceneRenderer {
   private readonly studentParts: StudentParts;
   private readonly ghostParts: StudentParts;
   private readonly office: OfficeView;
+  private readonly classroom: ClassroomView;
   private readonly radarRings: THREE.Mesh[] = [];
   private readonly projectileMeshes: THREE.Mesh[] = [];
   private readonly projectileKit: ProjectileKit;
@@ -120,6 +126,10 @@ export class SceneRenderer {
   private cctvCompact = false;
   private readonly solidStudents: StudentView[] = [];
   private readonly ghostStudents: StudentView[] = [];
+  /** 第一人称手持道具：玩家自己的身子不画（isActive 直接跳过），吃零食 / 玩手机时在镜头前补一个 */
+  private readonly fpGroup = new THREE.Group();
+  private readonly fpFoods: THREE.Mesh[] = [];
+  private readonly fpPhone: THREE.Mesh;
 
   constructor(canvas: HTMLCanvasElement, colliders: readonly ColliderBox[], desks: readonly DeskDef[]) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -167,11 +177,18 @@ export class SceneRenderer {
     fill.position.set(5.1, 2.7, 6);
     this.scene.add(fill);
     // 黑板灯：前墙背对太阳，没有这盏灯黑板和讲台会一直发暗。
-    const boardLight = new THREE.PointLight(0xfff6e6, 12, 9, 1.6);
-    boardLight.position.set(5.1, 2.55, 1.3);
+    // 贴着天花板、吊在讲台前沿上方：旧位置（2.55 高、离黑板 1.3m、强度 12）离讲台上老师的头顶不到 0.8m，
+    // 头会被打成过曝白团（泛光一晕更像灯泡）。强度压到 5 之后，黑板靠自身一点自发光保持清楚。
+    const boardLight = new THREE.PointLight(0xfff6e6, 5, 9, 1.6);
+    boardLight.position.set(5.1, 2.85, 1.5);
     this.scene.add(boardLight);
+    // 办公室顶灯：办公室背光的那几面（文件柜正面、桌洞、后墙）原本只吃半球光，暗得发黑。
+    const officeLight = new THREE.PointLight(0xfff3e0, 7, 9, 1.8);
+    officeLight.position.set(0.25, 2.6, 13.5);
+    this.scene.add(officeLight);
 
-    this.disposables.push({ dispose: buildClassroom(this.scene, colliders) });
+    this.classroom = buildClassroom(this.scene, colliders);
+    this.disposables.push(this.classroom);
     this.disposables.push({ dispose: buildDesks(this.scene, desks) });
 
     this.teacher = createTeacherFigure();
@@ -185,6 +202,32 @@ export class SceneRenderer {
     // 隐身中的学生单独一组半透明实例（同一个 InstancedMesh 没法逐实例改透明度）
     this.ghostParts = createStudentParts(this.scene, GHOST_POOL, 0.35);
     this.disposables.push(this.ghostParts);
+
+    // 第一人称手持道具挂在相机下跟着视角走（相机必须进场景，子物体才会被渲染）。
+    // 老师模式没有 isActive 学生 ⇒ 恒隐藏；监控小窗只在老师模式开，不会拍到它。
+    this.scene.add(this.camera);
+    this.camera.add(this.fpGroup);
+    const fpFoodMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, vertexColors: true });
+    // 手机整体带一点冷色自发光：亮屏在桌底也看得清
+    const fpPhoneMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.35,
+      vertexColors: true,
+      emissive: 0x2a4a66,
+      emissiveIntensity: 0.7,
+    });
+    this.disposables.push(fpFoodMat, fpPhoneMat);
+    for (const g of foodGeometries()) {
+      const m = new THREE.Mesh(g, fpFoodMat);
+      m.visible = false;
+      this.fpGroup.add(m);
+      this.fpFoods.push(m);
+      this.disposables.push(g);
+    }
+    this.fpPhone = new THREE.Mesh(phoneGeometry(), fpPhoneMat);
+    this.fpPhone.visible = false;
+    this.fpGroup.add(this.fpPhone);
+    this.disposables.push(this.fpPhone.geometry);
 
     // 办公室：房间内部 + 两扇门扇
     this.office = buildOffice(this.scene);
@@ -340,7 +383,36 @@ export class SceneRenderer {
     updateStudentParts(this.studentParts, this.solidStudents, view.disguisePranksters, STUDENT_POOL, view.time);
     updateStudentParts(this.ghostParts, this.ghostStudents, view.disguisePranksters, GHOST_POOL, view.time);
 
-    this.office.update(view.doors);
+    this.classroom.update(view.time);
+    this.office.update(view.doors, { pliersTaken: view.pliersTaken, lunchEaten: view.lunchEaten });
+
+    // 第一人称手持道具（学生模式）：抬手偷吃 → 手里是这次要吃的零食；低头 → 桌底玩的手机
+    let me: StudentView | null = null;
+    if (!view.disguisePranksters) {
+      for (const st of view.students) {
+        if (st.isActive) {
+          me = st;
+          break;
+        }
+      }
+    }
+    for (const m of this.fpFoods) m.visible = false;
+    this.fpPhone.visible = false;
+    if (me && me.handRaised) {
+      const idx = Math.min(Math.max(Math.floor(me.food ?? 0), 0), this.fpFoods.length - 1);
+      const m = this.fpFoods[idx];
+      // 一口一口往嘴边送：1 秒一个来回，与咬碎声同拍
+      const bite = 0.5 - 0.5 * Math.cos((view.time % 1) * Math.PI * 2);
+      m.position.set(0.24 - 0.12 * bite, -0.26 + 0.08 * bite, -0.55 + 0.13 * bite);
+      m.rotation.set(0.25 + 0.25 * bite, 0.3, 0.1);
+      m.scale.setScalar(1.3);
+      m.visible = true;
+    } else if (me && me.headLowered) {
+      this.fpPhone.position.set(0, -0.15, -0.42);
+      this.fpPhone.rotation.set(-0.55, 0, 0);
+      this.fpPhone.scale.setScalar(1.5);
+      this.fpPhone.visible = true;
+    }
 
     for (let i = 0; i < this.radarRings.length; i++) {
       const ring = this.radarRings[i];

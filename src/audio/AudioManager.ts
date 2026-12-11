@@ -27,7 +27,13 @@ export type SoundName =
   | 'rollcall'
   | 'dart'
   | 'note'
-  | 'spray';
+  | 'spray'
+  /** 桌底玩手机：发消息的提示音 */
+  | 'message'
+  /** 钳子夹住人 */
+  | 'clamp'
+  /** 拿到钳子 */
+  | 'pickup';
 
 interface ToneSpec {
   type: OscillatorType;
@@ -88,7 +94,66 @@ const SOUNDS: Record<SoundName, { tones?: ToneSpec[]; noises?: NoiseSpec[] }> = 
   dart: { tones: [{ type: 'sawtooth', freq: 1400, freqEnd: 500, duration: 0.12, gain: 0.18 }] },
   note: { noises: [{ duration: 0.09, gain: 0.3, filter: 'bandpass', freq: 3200, q: 0.7 }] },
   spray: { noises: [{ duration: 0.45, gain: 0.22, filter: 'highpass', freq: 4200 }] },
+  // 发消息：两声「叮咚」，一高一低
+  message: {
+    tones: [
+      { type: 'sine', freq: 1318, duration: 0.07, gain: 0.22 },
+      { type: 'sine', freq: 1760, duration: 0.11, gain: 0.22 },
+    ],
+  },
+  // 钳子：金属咔哒 + 一声闷响
+  clamp: {
+    tones: [{ type: 'square', freq: 220, freqEnd: 140, duration: 0.09, gain: 0.2 }],
+    noises: [{ duration: 0.05, gain: 0.35, filter: 'highpass', freq: 2500 }],
+  },
+  // 拿到钳子：两声上行的提示音
+  pickup: {
+    tones: [
+      { type: 'triangle', freq: 660, duration: 0.07, gain: 0.25 },
+      { type: 'triangle', freq: 990, duration: 0.12, gain: 0.25 },
+    ],
+  },
 };
+
+/**
+ * 捣蛋音乐（2026-12-11 需求）：程序化合成的 A 小调循环曲，8 小节一轮。
+ * 非定位声（不接 PannerNode），直接进 master；音量压低，不盖住 3D 音效。
+ */
+const MUSIC = {
+  /** 八分音符时值（秒）：132 BPM */
+  stepSec: 60 / 132 / 2,
+  /** 一轮 8 小节 × 8 个八分音符 */
+  steps: 64,
+  /** 每次排程往前看多久（秒） */
+  lookaheadSec: 1.2,
+  /** 排程定时器间隔（毫秒） */
+  pumpMs: 300,
+  volume: 0.55,
+} as const;
+
+/** 旋律（MIDI 音高，0 = 休止）：鬼鬼祟祟的断奏。 */
+const MELODY: readonly number[] = [
+  69, 0, 72, 0, 76, 0, 72, 0,
+  74, 0, 72, 0, 69, 0, 0, 0,
+  74, 0, 77, 0, 81, 0, 77, 0,
+  76, 0, 74, 0, 69, 0, 0, 0,
+  76, 0, 80, 0, 83, 0, 80, 0,
+  77, 0, 76, 0, 74, 0, 71, 0,
+  69, 0, 72, 0, 76, 0, 81, 0,
+  80, 0, 83, 0, 76, 0, 0, 0,
+];
+
+/** 低音（MIDI 音高，0 = 休止）：Am Am Dm Dm E E Am E，根音 + 五度来回。 */
+const BASS: readonly number[] = [
+  45, 0, 52, 0, 45, 0, 52, 0,
+  45, 0, 52, 0, 45, 0, 52, 0,
+  50, 0, 57, 0, 50, 0, 57, 0,
+  50, 0, 57, 0, 50, 0, 57, 0,
+  52, 0, 59, 0, 52, 0, 59, 0,
+  52, 0, 59, 0, 52, 0, 59, 0,
+  45, 0, 52, 0, 45, 0, 52, 0,
+  52, 0, 59, 0, 52, 0, 47, 0,
+];
 
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -96,6 +161,12 @@ export class AudioManager {
   private noiseBuffer: AudioBuffer | null = null;
   /** 累计播放次数（诊断用） */
   played = 0;
+  /** 捣蛋音乐：当前这一轮的总线（每次起播新建，停播时掐掉已排程的音符） */
+  private musicBus: GainNode | null = null;
+  private musicTimer: number | null = null;
+  private musicStartAt = 0;
+  private musicStep = 0;
+  private musicPlaying = false;
 
   /** 由用户手势触发：创建 / 恢复 AudioContext。 */
   resume(): void {
@@ -242,7 +313,122 @@ export class AudioManager {
     this.played++;
   }
 
+  /** 捣蛋音乐是否在放（表现层状态；没起过 AudioContext 时恒 false）。 */
+  get musicOn(): boolean {
+    return this.musicPlaying;
+  }
+
+  /**
+   * 起播捣蛋音乐。幂等：已经在放就什么都不做；没有 AudioContext（还没 resume / 被策略禁用）时静默跳过。
+   * 由 App 在「学生模式 + 开局 100 秒后 + 对局进行中」时调用。
+   */
+  startMusic(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || this.musicPlaying) return;
+    const bus = ctx.createGain();
+    bus.gain.value = MUSIC.volume;
+    bus.connect(this.master);
+    this.musicBus = bus;
+    this.musicPlaying = true;
+    this.musicStartAt = ctx.currentTime + 0.06;
+    this.musicStep = 0;
+    this.pumpMusic();
+    this.musicTimer = window.setInterval(() => this.pumpMusic(), MUSIC.pumpMs);
+  }
+
+  /** 停播：摘定时器 + 掐总线（已排程的音符最多再响 lookaheadSec 秒，但总线已静音）。 */
+  stopMusic(): void {
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.musicPlaying = false;
+    const bus = this.musicBus;
+    this.musicBus = null;
+    if (bus && this.ctx) {
+      bus.gain.setValueAtTime(0, this.ctx.currentTime);
+      bus.disconnect();
+    }
+  }
+
+  /** 把 horizon 之前的音符排进总线。定时器被节流（后台标签页）时最多晚一个 lookahead，不会漏拍。 */
+  private pumpMusic(): void {
+    const ctx = this.ctx;
+    const bus = this.musicBus;
+    if (!ctx || !bus || !this.musicPlaying) return;
+    const horizon = ctx.currentTime + MUSIC.lookaheadSec;
+    while (this.musicStartAt + this.musicStep * MUSIC.stepSec < horizon) {
+      const at = this.musicStartAt + this.musicStep * MUSIC.stepSec;
+      const i = this.musicStep % MUSIC.steps;
+      const mel = MELODY[i];
+      if (mel > 0) this.musicNote(bus, 'square', mel, at, MUSIC.stepSec * 0.8, 0.05);
+      const bass = BASS[i];
+      if (bass > 0) this.musicNote(bus, 'triangle', bass, at, MUSIC.stepSec * 1.6, 0.11);
+      if (i % 4 === 0) this.musicKick(bus, at);
+      if (i % 2 === 1) this.musicHat(bus, at);
+      this.musicStep++;
+    }
+  }
+
+  private musicNote(
+    bus: GainNode,
+    type: OscillatorType,
+    midi: number,
+    at: number,
+    dur: number,
+    gain: number,
+  ): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(440 * Math.pow(2, (midi - 69) / 12), at);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(gain, at + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    osc.connect(g);
+    g.connect(bus);
+    osc.start(at);
+    osc.stop(at + dur + 0.02);
+  }
+
+  private musicKick(bus: GainNode, at: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(120, at);
+    osc.frequency.exponentialRampToValueAtTime(50, at + 0.12);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, at);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.14);
+    osc.connect(g);
+    g.connect(bus);
+    osc.start(at);
+    osc.stop(at + 0.16);
+  }
+
+  private musicHat(bus: GainNode, at: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(6000, at);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.03, at);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.035);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(bus);
+    src.start(at);
+    src.stop(at + 0.05);
+  }
+
   dispose(): void {
+    this.stopMusic();
     void this.ctx?.close();
     this.ctx = null;
     this.master = null;

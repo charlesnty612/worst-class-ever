@@ -1,6 +1,7 @@
 import {
   BODY,
   HEIGHTS,
+  PLIERS_SPOT,
   PODIUM,
   PRANKSTER_SEATS,
   SEAT_FACING_YAW,
@@ -19,7 +20,8 @@ import {
   TEACHERS,
   TEACHER_MOVE,
 } from '../data/teachers';
-import { ITEM_EFFECT, PROJECTILE_PARAMS, TEACHER_ITEMS, TEACHER_ITEM_SLOTS } from '../data/items';
+import { ITEM_EFFECT, ITEM_SLOTS, PROJECTILE_PARAMS, TEACHER_ITEMS, TEACHER_ITEM_SLOTS } from '../data/items';
+import { MISCHIEF_MUSIC } from '../data/music';
 import { SpecialTasks } from './SpecialTasks';
 import { TASKS } from '../data/tasks';
 import { TeacherAI, solveBallistic } from '../ai/TeacherAI';
@@ -142,7 +144,7 @@ export interface InputSnapshot {
   toggleSit: boolean;
   /** Tab（边沿）：灵魂切人，切到下一名自由队友 */
   switchNext: boolean;
-  /** 1~5（边沿）：使用对应槽位的道具（学生 5 槽 / 老师 2 槽）；-1 = 本 tick 没有 */
+  /** 1~6（边沿）：使用对应槽位的道具（学生 6 槽 / 老师 2 槽）；-1 = 本 tick 没有 */
   useItem: number;
   /** G（边沿）：跨排传小纸条（第一次开始写，第二次传出去） */
   passNote: boolean;
@@ -290,6 +292,11 @@ export class GameEngine implements World {
   private skinCooldown = 0;
   /** 粉笔盒被调包后，老师下一次粉笔哑火（方案 §3.5）。 */
   private chalkDud = false;
+  /** 捣蛋音乐加分：下一次加分的引擎时间（秒）。仅学生模式有意义。 */
+  private musicNextAt = MISCHIEF_MUSIC.startSec;
+  /** 钳子：全队是否已从办公室拿到；两次夹击之间的冷却剩余秒数。 */
+  private teamHasPliers = false;
+  private pliersCooldown = 0;
   /** 三个特殊任务（只对玩家开放，D43）。 */
   private readonly special: SpecialTasks;
   /** 批 1：解析后的玩家皮肤（非法/未传 = classic，undefined）。特有只读这里，禁止散落字面量判断。 */
@@ -318,6 +325,10 @@ export class GameEngine implements World {
     rollCalls: 0,
     radars: 0,
     sleepDarts: 0,
+    /** 捣蛋音乐累计加分（结算单单独列一行） */
+    musicBonus: 0,
+    /** 钳子夹住同学的次数 */
+    clamps: 0,
   };
 
   constructor(config: Partial<MatchConfig> = {}) {
@@ -728,6 +739,16 @@ export class GameEngine implements World {
     this.teacher.sleepTimer = Math.max(0, this.teacher.sleepTimer - dt);
 
     const isTeacher = this.match.playerRole === 'teacher';
+    // 捣蛋音乐（仅学生模式）：开局 100 秒后每满一秒给捣蛋方加分。
+    // 走固定步长的整秒节拍，与帧率无关；老师模式不触发（AI 捣蛋学生不会白拿分）。
+    if (!isTeacher) {
+      while (this.time >= this.musicNextAt) {
+        this.addScore(MISCHIEF_MUSIC.scorePerSec);
+        this.stats.musicBonus += MISCHIEF_MUSIC.scorePerSec;
+        this.musicNextAt += 1;
+      }
+    }
+    this.pliersCooldown = Math.max(0, this.pliersCooldown - dt);
     if (!isTeacher && input.switchNext) this.switchToNext();
 
     // 1) 玩家控制的角色
@@ -753,6 +774,18 @@ export class GameEngine implements World {
 
     // 3) NPC 表现层姿态（纯表现，不影响仿真）
     this.npcAI.tick(dt);
+
+    // 3.1) 被钳子夹住的 NPC 同学：NPC 不走学生更新路径，定身计时在这里单独回收。
+    //      粉笔 / 黑板擦只打捣蛋学生，所以钳子出现之前这段循环恒为空转（标定零漂移）。
+    for (const s of this.students) {
+      if (s.role !== 'npc' || s.posture !== 'stunned') continue;
+      s.stunTimer -= dt;
+      if (s.stunTimer <= 0) {
+        s.stunTimer = 0;
+        s.posture = this.stunReturn.get(s.id) ?? 'seated';
+        this.stunReturn.delete(s.id);
+      }
+    }
 
     // 3.5) 门实体（D41）：靠近自动开、2 秒无人自动关；状态变化时重建碰撞盒
     const doorActors: Vec3[] = [this.teacher.position];
@@ -1043,6 +1076,73 @@ export class GameEngine implements World {
     this.tasks.tick(s, dt, false);
   }
 
+  /** 钳子：玩家控制的实体走到文件柜前就拿到，全队每人一份 Infinity（AI 队友不会用）。 */
+  private tryTakePliers(s: StudentEntity): void {
+    const d = Math.hypot(s.position.x - PLIERS_SPOT.x, s.position.z - PLIERS_SPOT.z);
+    if (d > ITEM_EFFECT.pliersPickRange) return;
+    this.teamHasPliers = true;
+    for (const p of this.pranksters) p.inventory.pliers = Number.POSITIVE_INFINITY;
+    this.pushEvent({ type: 'pliers_taken', studentId: s.id, time: this.time });
+  }
+
+  /**
+   * 钳子（道具槽 6）：夹住最近的一名同学（NPC 或 AI 队友都行），让他定身 5 秒。
+   * 次数无限，但两次夹击之间有 0.4s 冷却；附近没人就夹空，不消耗任何东西。
+   */
+  private usePliers(s: StudentEntity): void {
+    if ((s.inventory.pliers ?? 0) <= 0) {
+      this.pushEvent({ type: 'item_empty', item: 'pliers', studentId: s.id, time: this.time });
+      return;
+    }
+    if (this.pliersCooldown > 0) return;
+    this.pliersCooldown = ITEM_EFFECT.pliersCooldownSec;
+    let best: StudentEntity | null = null;
+    let bestD: number = ITEM_EFFECT.pliersRange;
+    for (const o of this.students) {
+      if (o.id === s.id) continue;
+      if (
+        o.posture === 'expelled' ||
+        o.posture === 'escort' ||
+        o.posture === 'detention' ||
+        o.posture === 'stunned'
+      ) {
+        continue;
+      }
+      const d = Math.hypot(o.position.x - s.position.x, o.position.z - s.position.z);
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    if (!best) {
+      this.pushEvent({ type: 'pliers_miss', studentId: s.id, time: this.time });
+      return;
+    }
+    this.clampStudent(best);
+    this.stats.clamps++;
+    this.pushEvent({ type: 'item_used', item: 'pliers', studentId: s.id, time: this.time });
+    this.pushEvent({ type: 'student_clamped', studentId: s.id, targetId: best.id, time: this.time });
+  }
+
+  /** 被钳子夹住：定身 pliersStunSec 秒。NPC 同学由 step 里的定身回收循环计时，捣蛋学生走 tickStunned。 */
+  private clampStudent(s: StudentEntity): void {
+    if (
+      s.posture === 'detention' ||
+      s.posture === 'escort' ||
+      s.posture === 'expelled' ||
+      s.posture === 'stunned'
+    ) {
+      return;
+    }
+    this.stunReturn.set(s.id, s.posture);
+    s.posture = 'stunned';
+    s.stunTimer = ITEM_EFFECT.pliersStunSec;
+    s.activeTaskId = null;
+    s.handRaised = false;
+    s.headLowered = false;
+    s.isPeeking = false;
+  }
+
   /**
    * 玩家控制实体的皮肤速率（批 1）。门控：学生模式 + 该实体当前由玩家控制（isPlayer 随 setActive
    * 切换）+ 本局已选皮肤。AI 队友/NPC 调用方不传 ⇒ classic 速率。S2 豆包学生批 1 无参数特有 ⇒ undefined。
@@ -1120,6 +1220,11 @@ export class GameEngine implements World {
     s.isPeeking = input.peek && s.posture === 'crawling';
     s.isPretendingNote = input.note && s.posture === 'seated';
 
+    // 钳子：走到办公室文件柜前自动拿到（全队共享，次数无限）
+    if (!this.teamHasPliers && (s.posture === 'walking' || s.posture === 'crawling')) {
+      this.tryTakePliers(s);
+    }
+
     // S2 豆姐哄人（边沿）：与纸条同级，在姿态处理之前判定（自由姿态才生效）
     if (input.useSkin) this.tryComfortTeammate(s);
     // 特殊任务（纸条 / 粉笔盒调包 / 偷午饭）：只对玩家开放（D43）
@@ -1133,7 +1238,8 @@ export class GameEngine implements World {
       s.posture !== 'escort' &&
       s.posture !== 'stunned'
     ) {
-      this.items.use(s, input.useItem);
+      if (ITEM_SLOTS[input.useItem] === 'pliers') this.usePliers(s);
+      else this.items.use(s, input.useItem);
     }
 
     switch (s.posture) {
@@ -1576,6 +1682,21 @@ export class GameEngine implements World {
   /** 当前可做的特殊任务（纸条 / 粉笔盒调包 / 偷午饭），UI 用。 */
   get specialTask(): { name: string; progress: number; hint: string } | null {
     return this.match.playerRole === 'teacher' ? null : this.special.describe(this.active, this.noteSkinRates(this.active));
+  }
+
+  /** 捣蛋音乐是否该响（仅学生模式，开局 100 秒后）。表现层据此起播 / 停播。 */
+  get mischiefMusicActive(): boolean {
+    return this.match.playerRole === 'prankster' && this.time >= MISCHIEF_MUSIC.startSec;
+  }
+
+  /** 钳子是否已被拿到（全队共享）。办公室里的钳子模型据此隐藏。 */
+  get hasPliers(): boolean {
+    return this.teamHasPliers;
+  }
+
+  /** 老师的午饭是否已经被偷吃（办公室饭盒据此清空）。 */
+  get lunchEaten(): boolean {
+    return this.special.left(this.active, 'lunch') <= 0;
   }
 
   /** 当前姿态下可做的任务 id（UI 用；AI 不读）。 */

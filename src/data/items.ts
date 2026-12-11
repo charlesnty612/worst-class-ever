@@ -46,6 +46,14 @@ export const ITEMS: Record<StudentItemId, ItemDef> = {
     speed: 16,
     description: '命中老师定身 4 秒',
   },
+  pliers: {
+    id: 'pliers',
+    name: '钳子',
+    // 次数无限：开局不发，得自己去老师办公室文件柜那儿拿
+    uses: Number.POSITIVE_INFINITY,
+    speed: 0,
+    description: '从老师办公室拿的，次数无限：夹住最近的同学，让他定身 5 秒',
+  },
 };
 
 /** 事件里的道具名（学生道具与老师道具共用一个事件字段）。 */
@@ -55,13 +63,14 @@ export function itemName(id: ItemId): string {
     : TEACHER_ITEMS[id as TeacherItemId].name;
 }
 
-/** 学生道具槽位顺序（对应键盘 1~5）。 */
+/** 学生道具槽位顺序（对应键盘 1~6；钳子不在开局发放）。 */
 export const ITEM_SLOTS: readonly StudentItemId[] = [
   'paper_plane',
   'smoke_grenade',
   'flashbang',
   'invisible_spray',
   'sleep_dart',
+  'pliers',
 ];
 
 export interface TeacherItemDef {
@@ -106,6 +115,12 @@ export const ITEM_EFFECT = {
   sleepSec: 4,
   /** 麻醉针命中老师的判定半径（含老师身体半径） */
   dartHitRadius: 0.45,
+  /** 钳子：夹人距离（米）、定身秒数、两次夹击的最短间隔（秒） */
+  pliersRange: 1.6,
+  pliersStunSec: 5,
+  pliersCooldownSec: 0.4,
+  /** 钳子：离办公室文件柜上的钳子多近就自动拿到（米） */
+  pliersPickRange: 0.9,
   /** 点名册 */
   rollCallCount: 2,
   coughRadius: 8,

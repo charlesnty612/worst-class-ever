@@ -18,8 +18,14 @@ export type StudentPosture =
 /** NPC 同学的低成本姿态循环（方案 §4.3）：纯表现层，不影响仿真。 */
 export type NpcPose = 'writing' | 'looking' | 'chin' | 'stretch';
 
-/** 学生道具（1~5 键）。 */
-export type StudentItemId = 'paper_plane' | 'smoke_grenade' | 'flashbang' | 'invisible_spray' | 'sleep_dart';
+/** 学生道具（1~6 键；第 6 槽是钳子，要去老师办公室拿）。 */
+export type StudentItemId =
+  | 'paper_plane'
+  | 'smoke_grenade'
+  | 'flashbang'
+  | 'invisible_spray'
+  | 'sleep_dart'
+  | 'pliers';
 /** 老师道具（1~2 键，只给玩家老师，D44）。 */
 export type TeacherItemId = 'roll_call' | 'sound_radar';
 export type ItemId = StudentItemId | TeacherItemId;
@@ -257,6 +263,14 @@ export type EngineEvent =
   | { type: 'smoke'; position: Vec3; radius: number; time: number }
   | { type: 'teacher_blind'; time: number }
   | { type: 'bite'; studentId: string; time: number }
+  /** 桌底玩手机的提示音时机（纯表现：与手机任务的声波同拍）。 */
+  | { type: 'phone_ping'; studentId: string; time: number }
+  /** 钳子：从办公室拿到（全队共享，次数无限）。 */
+  | { type: 'pliers_taken'; studentId: string; time: number }
+  /** 钳子夹住一名同学（NPC 或 AI 队友），被夹的人定身。 */
+  | { type: 'student_clamped'; studentId: string; targetId: string; time: number }
+  /** 钳子夹空：附近没有可夹的同学。 */
+  | { type: 'pliers_miss'; studentId: string; time: number }
   | { type: 'task_done'; taskId: string; score: number; studentId: string; time: number }
   | { type: 'door_open'; doorId: string; time: number }
   | { type: 'chalk_dud'; time: number }

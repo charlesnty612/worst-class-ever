@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useHud } from '../store/hud';
+import { MISCHIEF_MUSIC } from '../data/music';
 import type { StudentPosture } from '../types/game';
 
 export const POSTURE_LABEL: Record<StudentPosture, string> = {
@@ -28,6 +29,7 @@ function TopLeftHud() {
       score: s.score,
       targetScore: s.targetScore,
       role: s.role,
+      musicActive: s.musicActive,
       lectureProgress: s.lectureProgress,
       activeName: s.activeName,
       posture: s.posture,
@@ -42,6 +44,9 @@ function TopLeftHud() {
     <div className={panel + ' top-3 left-3'}>
       <div>{'剩余 ' + hud.timeRemaining.toFixed(0) + 's'}</div>
       <div>{'捣蛋分 ' + hud.score + ' / ' + hud.targetScore}</div>
+      {hud.musicActive && (
+        <div className='text-pink-300'>{'捣蛋音乐播放中：每秒 +' + MISCHIEF_MUSIC.scorePerSec + ' 分'}</div>
+      )}
       <div>{hud.role === 'teacher' ? '阵营：严厉老师' : '阵营：捣蛋学生'}</div>
       {hud.role === 'teacher' ? (
         <div>{'板书总进度 ' + hud.lectureProgress.toFixed(0) + '%'}</div>
@@ -238,7 +243,7 @@ function BottomHud() {
           >
             <span className='mr-1 font-semibold'>{i + 1}</span>
             <span>{it.name}</span>
-            <span className='ml-1 opacity-70'>{'×' + it.left}</span>
+            <span className='ml-1 opacity-70'>{Number.isFinite(it.left) ? '×' + it.left : '∞'}</span>
           </div>
         ))}
       </div>

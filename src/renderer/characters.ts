@@ -36,6 +36,7 @@ import {
   torsoGeometries,
 } from './studentGeometry';
 import { FISH_COLORS } from './speciesColors';
+import { foodGeometries, phoneGeometry } from './propGeometry';
 import {
   babyBodyGeometry,
   babyFaceGeometry,
@@ -79,6 +80,8 @@ export interface StudentView {
    * 渲染层双保险：disguisePranksters 时或 isActive 时忽略，防泄漏给 AI 队友/NPC/老师模式。
    */
   species?: StudentSpecies;
+  /** 第几种零食（0 起，见 data/foods.ts）；只在抬手偷吃时用来画手里的东西。缺省 0 = 干脆面 */
+  food?: number;
 }
 
 export interface WalkState {
@@ -120,6 +123,9 @@ export interface StudentCounts {
   fishCuffs: number;
   fishShoes: number;
   armband: number;
+  /** 手持道具：六种零食各自当帧的实例数 / 手机当帧的实例数 */
+  foods: number[];
+  phone: number;
 }
 
 export interface StudentParts {
@@ -165,6 +171,9 @@ export interface StudentParts {
   fishCuffs: THREE.InstancedMesh;
   fishShoes: THREE.InstancedMesh;
   armband: THREE.InstancedMesh;
+  /** 手持道具：六种零食（与 data/foods.ts 的 FOODS 同序）+ 桌底玩的手机 */
+  foods: THREE.InstancedMesh[];
+  phone: THREE.InstancedMesh;
   counts: StudentCounts;
   /** 步态状态（按 id 记录上一帧位置与步相），仅用于表现层动画 */
   walk: Map<string, WalkState>;
@@ -210,6 +219,8 @@ export function allStudentMeshes(parts: StudentParts): THREE.InstancedMesh[] {
     parts.fishCuffs,
     parts.fishShoes,
     parts.armband,
+    ...parts.foods,
+    parts.phone,
   ];
 }
 
@@ -260,6 +271,8 @@ export function createStudentParts(scene: THREE.Scene, pool: number, opacity = 1
   const torso = variants(torsoGeometries());
   const shoes = variants(shoeGeometries(), 0.6, true);
   const glasses = variants(glassesGeometries(), 0.35);
+  // 手持道具：六种零食（与 data/foods.ts 同序）+ 桌底玩的手机
+  const foods = variants(foodGeometries(), 0.6, true, false);
 
   const parts: StudentParts = {
     head: make(headGeometry(), pool, 0.78),
@@ -297,6 +310,8 @@ export function createStudentParts(scene: THREE.Scene, pool: number, opacity = 1
     fishCuffs: make(bandGeometry(), pool, 0.8),
     fishShoes: make(fishShoesGeometry(), pool, 0.6, true),
     armband: make(bandGeometry(false), pool, 0.8),
+    foods,
+    phone: make(phoneGeometry(), pool, 0.4, true, false),
     counts: {
       face: face.map(() => 0),
       hair: hair.map(() => 0),
@@ -327,6 +342,8 @@ export function createStudentParts(scene: THREE.Scene, pool: number, opacity = 1
       fishCuffs: 0,
       fishShoes: 0,
       armband: 0,
+      foods: foods.map(() => 0),
+      phone: 0,
     },
     walk: new Map(),
     lastTime: null,
@@ -493,6 +510,8 @@ export function updateStudentParts(
   c.fishCuffs = 0;
   c.fishShoes = 0;
   c.armband = 0;
+  c.foods.fill(0);
+  c.phone = 0;
   const dt = parts.lastTime === null ? 0 : time - parts.lastTime;
   parts.lastTime = time;
 
@@ -781,6 +800,18 @@ export function updateStudentParts(
       return { shoulderY: cy + shY, shoulderZ: cz + shZ, headY: cy + hdY, headZ: cz + hdZ };
     };
 
+    /**
+     * 手里的零食：摆在抬到嘴边的那只手上（第三人称看得到的「在偷吃」）。
+     * 几何原点在握持点，+y 朝上；整体放大 1.15 倍，远处（讲台上的老师）也认得出，又不至于把整张脸盖住。
+     */
+    const putFood = (y: number, z: number): void => {
+      const idx = Math.min(Math.max(Math.floor(s.food ?? 0), 0), parts.foods.length - 1);
+      const i = c.foods[idx]++;
+      pitchQ.setFromAxisAngle(RIGHT, 0.3);
+      putBox(parts.foods[idx], i, 0.04, y, z, 1.15, 1.15, 1.15, pitchQ);
+      parts.foods[idx].setColorAt(i, color.setHex(0xffffff));
+    };
+
     /** 裙子：站着垂下来；坐着 / 趴着时放平盖住大腿。 */
     const putSkirt = (x: number, y: number, z: number, flat: boolean): void => {
       if (species === 'fish') {
@@ -854,8 +885,18 @@ export function updateStudentParts(
       putHead(headY, -0.36 - (d.headRz - 0.19), -0.35);
       const aL = Math.sin(ph) * swing;
       const aR = -aL;
-      putArm(-sx, 0.22, -0.16, -sx - 0.02, 0.13, -0.36 + aR, -sx + 0.02, 0.05, -0.58 + aR * 1.4);
-      putArm(sx, 0.22, -0.16, sx + 0.02, 0.13, -0.36 + aL, sx - 0.02, 0.05, -0.58 + aL * 1.4);
+      // 桌底玩手机：两只手收到一起捧着手机，手机屏幕朝上、斜对着脸
+      const hold = s.headLowered;
+      const hx = hold ? 0.06 : sx - 0.02;
+      const sway = hold ? 0 : 1.4;
+      putArm(-sx, 0.22, -0.16, -sx - 0.02, 0.13, -0.36 + aR, -hx, 0.05, -0.58 + aR * sway);
+      putArm(sx, 0.22, -0.16, sx + 0.02, 0.13, -0.36 + aL, hx, 0.05, -0.58 + aL * sway);
+      if (hold) {
+        const i = c.phone++;
+        pitchQ.setFromAxisAngle(RIGHT, -0.85);
+        putBox(parts.phone, i, 0, 0.055, -0.6, 1, 1, 1, pitchQ);
+        parts.phone.setColorAt(i, color.setHex(0xffffff));
+      }
       // 趴着时脚背贴地、脚尖朝后（鞋底朝上）：pitch = π；以前是脚尖朝下，鞋尖会扎进地板
       putLeg(d.hipX, 0.17, 0.36, d.hipX + 0.012, 0.16, 0.7 + aR, d.hipX + 0.012, 0.1, 0.98 + aR, Math.PI);
       putLeg(-d.hipX, 0.17, 0.36, -d.hipX - 0.012, 0.16, 0.7 + aL, -d.hipX - 0.012, 0.1, 0.98 + aL, Math.PI);
@@ -912,6 +953,7 @@ export function updateStudentParts(
       if (s.handRaised) {
         // 作案中：右手抬到嘴边（玩家判断队友是否在整活的可见线索）
         putArm(sx, t.shoulderY, t.shoulderZ, sx, t.shoulderY + 0.04, tz - 0.22, 0.05, headY - 0.3 * d.headRy, headZ - d.headRz - 0.04);
+        putFood(headY - 0.3 * d.headRy + 0.01, headZ - d.headRz - 0.1);
       } else if (stretch) {
         putArm(sx, t.shoulderY, t.shoulderZ, sx + 0.225, t.shoulderY - 0.03, tz + 0.04, sx + 0.345, t.shoulderY + 0.12, tz + 0.02);
       } else if (writing) {
@@ -981,6 +1023,7 @@ export function updateStudentParts(
             headY - 0.3 * d.headRy,
             t.headZ - d.headRz - 0.04,
           );
+          putFood(headY - 0.3 * d.headRy + 0.01, t.headZ - d.headRz - 0.1);
           continue;
         }
         const p = ph + (side === 0 ? 0 : Math.PI);
@@ -1044,6 +1087,8 @@ export function updateStudentParts(
   parts.fishCuffs.count = c.fishCuffs;
   parts.fishShoes.count = c.fishShoes;
   parts.armband.count = c.armband;
+  for (let i = 0; i < parts.foods.length; i++) parts.foods[i].count = c.foods[i];
+  parts.phone.count = c.phone;
   parts.shoulders.count = n * 2;
   parts.pelvis.count = n;
   parts.arms.count = n * 4;

@@ -55,6 +55,8 @@ export interface HudState {
   caughtCount: number;
   activeName: string;
   items: ItemHud[];
+  /** 捣蛋音乐是否在播放（学生模式开局 100 秒后） */
+  musicActive: boolean;
   /** 老师道具槽（1 / 2 键） */
   teacherItems: TeacherItemHud[];
   /** 雷达高亮剩余秒数 */
@@ -98,6 +100,7 @@ export const INITIAL_HUD: HudState = {
   activeName: '你',
   items: [],
   teacherItems: [],
+  musicActive: false,
   radarTimer: 0,
   specialTask: null,
   skinAbility: null,

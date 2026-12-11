@@ -33,6 +33,11 @@ export const OFFICE_CABINET = { minX: 2.0, maxX: 2.75, minZ: 12.5, maxZ: 13.5, t
 
 /** 午饭盒（放在办公桌上）：偷午饭任务的交互点。 */
 export const LUNCH_SPOT = { x: 0.25, y: 0.78, z: 14.05 } as const;
+/**
+ * 钳子（挂在办公室文件柜正面）：走近自动拿到，次数无限。
+ * x 取文件柜正面外侧一点，y 是悬挂高度，z 取文件柜正中。
+ */
+export const PLIERS_SPOT = { x: 1.96, y: 1.15, z: 13.0 } as const;
 /** 粉笔盒（黑板槽）：粉笔盒调包任务的交互点。 */
 export const CHALK_BOX_SPOT = { x: 5.125, y: 0.9, z: 0.15 } as const;
 

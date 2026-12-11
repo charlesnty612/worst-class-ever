@@ -99,7 +99,12 @@ export class TaskSystem {
         task.soundTag,
         this.world.time,
       );
-      this.world.pushEvent({ type: 'bite', studentId: s.id, time: this.world.time });
+      // 表现层钩子：吃零食是咬碎声，玩手机是发消息的提示音（声波本身不变）
+      this.world.pushEvent(
+        task.soundTag === 'phone'
+          ? { type: 'phone_ping', studentId: s.id, time: this.world.time }
+          : { type: 'bite', studentId: s.id, time: this.world.time },
+      );
     }
 
     if (st.seconds >= effectiveDuration) {

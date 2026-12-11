@@ -16,6 +16,8 @@ export class ItemSystem {
   give(s: StudentEntity): void {
     s.inventory = {};
     for (const id of ITEM_SLOTS) {
+      // 钳子不在开局发放：得自己去老师办公室拿（拿到后引擎给全队发 Infinity）
+      if (id === 'pliers') continue;
       s.inventory[id] = ITEMS[id].uses;
     }
   }
@@ -45,6 +47,12 @@ export class ItemSystem {
     }
     s.inventory[id] = left - 1;
     const def = ITEMS[id];
+
+    if (id === 'pliers') {
+      // 钳子：不投掷、次数无限（Infinity - 1 仍是 Infinity）；夹谁由引擎结算
+      this.world.pushEvent({ type: 'item_used', item: id, studentId: s.id, time: this.world.time });
+      return true;
+    }
 
     if (!THROWABLE.includes(id)) {
       // 隐身喷雾：原地生效，6 秒内老师与监控都看不见（声波照常）
