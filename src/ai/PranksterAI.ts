@@ -10,6 +10,9 @@ import type { StudentEntity, Vec3 } from '../types/game';
 
 type Mode = 'seat' | 'flee' | 'rescue' | 'decoy';
 
+/** 到位判定半径（米）：离目标这么近就算到了。 */
+const ARRIVE_EPS = 0.25;
+
 /**
  * AI 捣蛋队友（方案 §4.2）。
  *
@@ -124,10 +127,17 @@ export class PranksterAI {
     const key = goal.x.toFixed(2) + ',' + goal.z.toFixed(2);
     const layer = me.posture === 'crawling' ? 'crawling' : 'standing';
     const teacherMode = this.world.match.playerRole === 'teacher';
+    const distGoal = Math.hypot(goal.x - me.position.x, goal.z - me.position.z);
+    const exhausted = this.pathIdx >= this.path.length;
+    // 老师模式把精确终点接在路径末尾，所以「路径走完」通常就是「已到位」，
+    // 故意不按走完重算（否则每 tick 重算同一条路径，原地抖动）。
+    // 例外：引擎会把学生瞬移走（罚站释放回座位、起身到 standPoint、押送跟随），
+    // 路径走完时人已经不在终点 —— 这时必须重算，否则原地停滞到 2s 卡死检测才自愈
+    // （human 替身 120 局实测 classic 2 次 / fish 8 次，10 次全是这一种签名）。
     const needsPath =
       key !== this.pathGoal ||
       this.path.length === 0 ||
-      (!teacherMode && this.pathIdx >= this.path.length);
+      (exhausted && (!teacherMode || distGoal >= ARRIVE_EPS));
     if (needsPath) {
       const p = this.world.nav.findPath(me.position, goal, layer);
       if (teacherMode) {
@@ -163,7 +173,7 @@ export class PranksterAI {
         budget = 0;
       }
     }
-    return Math.hypot(goal.x - me.position.x, goal.z - me.position.z) < 0.25;
+    return Math.hypot(goal.x - me.position.x, goal.z - me.position.z) < ARRIVE_EPS;
   }
 
   /** 离老师最远的课桌底（躲藏点）。 */
