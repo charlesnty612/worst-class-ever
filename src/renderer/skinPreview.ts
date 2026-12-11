@@ -6,9 +6,11 @@ import { createTeacherFigure } from './teacherFigure';
 /**
  * 主菜单 3D 快照预览（批 3，设计 5.3；2026-12-11 目检修正：实体朝 -z 为正面，
  * 相机置于 -z 前方时 rotationY 须为 0，原 Math.PI 会拍成背身）：
- * 用与正局相同的工厂在独立小 renderer 里离屏出图，
+ * 用与正局相同的工厂在一个独立小 renderer 里离屏出图，
  * 每个皮肤只生成一次并缓存 dataURL；失败一律回退文字卡（返回 null），不阻塞菜单。
- * 资源纪律：单次快照用完即 dispose 场景/几何/材质/renderer；缓存只留 dataURL 字符串，不留 GPU 资源。
+ * 资源纪律（2026-12-11 修正）：六张共用同一个 renderer 与同一块 canvas，顺序拍完再统一
+ * dispose/forceContextLoss——原先每张各开一个 renderer，主菜单首屏同步创建 6 个 WebGL 上下文；
+ * 单张失败仍只让该张回 null。缓存只留 dataURL 字符串，不留 GPU 资源。
  */
 
 const W = 240;
@@ -41,8 +43,7 @@ function baseScene(): THREE.Scene {
   return scene;
 }
 
-function shotStudent(skin: SkinId): string {
-  const renderer = makeRenderer();
+function shotStudent(renderer: THREE.WebGLRenderer, skin: SkinId): string {
   let parts: ReturnType<typeof createStudentParts> | null = null;
   try {
     const scene = baseScene();
@@ -68,13 +69,10 @@ function shotStudent(skin: SkinId): string {
     return renderer.domElement.toDataURL('image/png');
   } finally {
     parts?.dispose();
-    renderer.dispose();
-    renderer.forceContextLoss();
   }
 }
 
-function shotTeacher(skin: SkinId): string {
-  const renderer = makeRenderer();
+function shotTeacher(renderer: THREE.WebGLRenderer, skin: SkinId): string {
   let fig: ReturnType<typeof createTeacherFigure> | null = null;
   try {
     const scene = baseScene();
@@ -88,20 +86,35 @@ function shotTeacher(skin: SkinId): string {
     return renderer.domElement.toDataURL('image/png');
   } finally {
     fig?.dispose();
-    renderer.dispose();
-    renderer.forceContextLoss();
   }
 }
 
-/** 双阵营六款一次性快照；任何一款失败只让该款回 null（文字卡降级）。 */
+/** 双阵营六款一次性快照（共用一个 renderer）；任何一款失败只让该款回 null（文字卡降级）。 */
 export function getSkinPreviews(): { student: Record<SkinId, string | null>; teacher: Record<SkinId, string | null> } {
   if (cache) return cache;
   const skins: SkinId[] = ['baby', 'doubao', 'fish'];
   const student = {} as Record<SkinId, string | null>;
   const teacher = {} as Record<SkinId, string | null>;
-  for (const skin of skins) {
-    try { student[skin] = shotStudent(skin); } catch { student[skin] = null; }
-    try { teacher[skin] = shotTeacher(skin); } catch { teacher[skin] = null; }
+  let renderer: THREE.WebGLRenderer | null = null;
+  try {
+    renderer = makeRenderer();
+  } catch {
+    // 连一个上下文都开不出来（无 WebGL / 上下文配额耗尽）：六张全部走文字卡。
+  }
+  try {
+    for (const skin of skins) {
+      if (!renderer || renderer.getContext().isContextLost()) {
+        // 上下文中途丢失：再拍只会得到空白图，剩余款直接走文字卡。
+        student[skin] = null;
+        teacher[skin] = null;
+        continue;
+      }
+      try { student[skin] = shotStudent(renderer, skin); } catch { student[skin] = null; }
+      try { teacher[skin] = shotTeacher(renderer, skin); } catch { teacher[skin] = null; }
+    }
+  } finally {
+    renderer?.dispose();
+    renderer?.forceContextLoss();
   }
   cache = { student, teacher };
   return cache;
