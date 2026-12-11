@@ -6,6 +6,8 @@
  * 中性灰一律用 R=G=B，避免低饱和色的色相漂进蓝色窗口。
  */
 
+import { BABY_COLORS, DOUBAO_COLORS, FISH_COLORS } from './speciesColors';
+
 export type Sleeve = 'long' | 'short' | 'vest';
 export type Bottom = 'pants' | 'shorts' | 'skirt';
 export type Neck = 'none' | 'tie' | 'bow' | 'scarf';
@@ -58,46 +60,93 @@ export const HEAD_SHAPES = [
 
 /** FNV-1a：外观变体只由 id 决定。 */
 /**
- * 批 2 学生物种变体（与经典 look 正交）：只有「学生模式下当前控制的 stu_p0 本人」才带物种几何；
+ * 学生皮肤变体（2026-12-11 按参考图重做）：只有「学生模式下当前控制的 stu_p0 本人」才带皮肤几何；
  * AI 队友 / NPC / 老师模式全体学生一律 classic。路由判定在 characters.ts，变体定义在这里。
- * 颜色避开蓝校服信号：奶娃黄、豆包深色+红围巾、大肥鱼浅天蓝（鲸蓝）+深蓝发；
- * 队服件是唯一随 prankster 蓝校服体系的部件（胸前垂片），其余物种色保持可辨识。
+ *
+ * 三款皮肤穿**自己的衣服**（奶娃纯黄身体 / 豆包米色大衣 + 红围巾 / 大肥鱼深蓝女仆裙 + 白围裙），
+ * 不再被蓝校服覆盖；队友信号改成**蓝袖章**（`armband`），经典队友仍是蓝上衣。
+ * NPC 与经典外观的调色板依旧避开蓝色系（色相 200°~260°），所以「身上有蓝 = 捣蛋队友」仍成立。
  */
 export type StudentSpecies = 'classic' | 'baby' | 'doubao' | 'fish';
 
 export interface SpeciesLook {
   skin: number;
   hair: number;
+  /** 经典脸变体号占位（皮肤脸走专用网格，恒 0） */
   face: number;
+  /** 上衣 / 袖子颜色（皮肤自己的衣服） */
   top: number;
-  bottom: 'pants' | 'skirt';
+  sleeve: Sleeve;
+  bottom: Bottom;
+  /** 髋 / 裤色 */
   pants: number;
+  thigh: number;
+  shin: number;
+  /** 手色（奶娃是橄榄灰爪） */
+  hand: number;
   shoeStyle: number;
   neck: Neck;
   neckColor: number;
   glasses: number;
-  bellyVisible: boolean;
-  /** 队服白边垂片颜色（批 3 简化：白边压蓝身，蓝校服本体色不动）。 */
-  apronColor: number;
+  // ── 体型（缺省会沿用 stu_p0 的 id 哈希体型，这里逐款钉死） ──
+  body: number;
+  girth: number;
+  legScale: number;
+  armScale: number;
+  limb: number;
+  headScale: number;
+  headShape: number;
+  height: number;
+  /** 躯干前后厚度倍数（玩偶默认偏薄，奶娃要圆身） */
+  depthMul: number;
+  shoulderMul: number;
+  hipMul: number;
+  /** 肩球放大倍数（大肥鱼泡泡袖） */
+  shoulderPuff: number;
+  /** 裙长（米；仅 bottom === 'skirt' 用） */
+  skirtH: number;
+  /** 腿粗倍数（奶娃要粗腿；其余款为 1） */
+  legThick: number;
+  /** 头往躯干里沉多少米（奶娃梨形身要头身连成一体；躯干顶会相应抬高，头顶高度不变） */
+  headSink: number;
+  /** 站立时前臂的前弯角（弧度；奶娃短臂前弯，其余款 0.15） */
+  armBend: number;
+  /** 学生模式队友信号：蓝袖章 */
+  armband: boolean;
 }
 
 export const SPECIES_LOOKS: Record<Exclude<StudentSpecies, 'classic'>, SpeciesLook> = {
+  // 奶娃：纯黄梨形身体（不穿衣服）+ 米色肚皮 + 橄榄灰手脚
   baby: {
-    skin: 0xf5d76e, hair: 0xf5d76e, face: 3, top: 0xf5d76e, bottom: 'pants', pants: 0x8a6d2f,
-    shoeStyle: 3, neck: 'none', neckColor: 0xf5d76e, glasses: 0, bellyVisible: true, apronColor: 0xf2f2ee,
+    skin: BABY_COLORS.skin, hair: BABY_COLORS.skin, face: 0, top: BABY_COLORS.skin, sleeve: 'long',
+    bottom: 'pants', pants: BABY_COLORS.skin, thigh: BABY_COLORS.skin, shin: BABY_COLORS.skin, hand: BABY_COLORS.limb,
+    shoeStyle: 0, neck: 'none', neckColor: BABY_COLORS.skin, glasses: 0,
+    body: 3, girth: 1.6, legScale: 0.72, armScale: 0.62, limb: 1.4, headScale: 1.03, headShape: 0, height: 1.6,
+    depthMul: 1.8, shoulderMul: 0.95, hipMul: 0.9, shoulderPuff: 1, skirtH: 0.27, armband: true,
+    legThick: 1.25, headSink: 0.05, armBend: 0.5,
   },
+  // 豆包：黑色波波头 + 米色大衣 + 深红长围巾
   doubao: {
-    skin: 0xf5d3b3, hair: 0x2a2422, face: 1, top: 0x343434, bottom: 'pants', pants: 0x2a2a2a,
-    shoeStyle: 0, neck: 'scarf', neckColor: 0xc0392b, glasses: 1, bellyVisible: false, apronColor: 0xf2f2ee,
+    skin: DOUBAO_COLORS.skin, hair: DOUBAO_COLORS.hair, face: 0, top: DOUBAO_COLORS.coat, sleeve: 'long',
+    bottom: 'pants', pants: DOUBAO_COLORS.pants, thigh: DOUBAO_COLORS.pants, shin: DOUBAO_COLORS.pants, hand: DOUBAO_COLORS.skin,
+    shoeStyle: 0, neck: 'none', neckColor: DOUBAO_COLORS.scarf, glasses: 0,
+    body: 2, girth: 0.95, legScale: 1.0, armScale: 1.0, limb: 0.95, headScale: 1.0, headShape: 0, height: 1.6,
+    depthMul: 1.15, shoulderMul: 1, hipMul: 1, shoulderPuff: 1, skirtH: 0.27, armband: true,
+    legThick: 1, headSink: 0, armBend: 0.15,
   },
+  // 大肥鱼：蓝灰长发 + 深蓝女仆裙 + 白围裙 + 鲸尾 + 白丝袜
   fish: {
-    skin: 0xf5d3b3, hair: 0x3a7bd5, face: 1, top: 0xe8e8e4, bottom: 'skirt', pants: 0x3a7bd5,
-    shoeStyle: 1, neck: 'none', neckColor: 0x3a7bd5, glasses: 0, bellyVisible: true, apronColor: 0xf2f2ee,
+    skin: FISH_COLORS.skin, hair: FISH_COLORS.hair, face: 0, top: FISH_COLORS.navy, sleeve: 'long',
+    bottom: 'skirt', pants: FISH_COLORS.navy, thigh: FISH_COLORS.white, shin: FISH_COLORS.white, hand: FISH_COLORS.skin,
+    shoeStyle: 0, neck: 'none', neckColor: FISH_COLORS.navy, glasses: 0,
+    body: 2, girth: 0.9, legScale: 1.0, armScale: 1.0, limb: 0.9, headScale: 1.05, headShape: 0, height: 1.6,
+    depthMul: 1.15, shoulderMul: 1, hipMul: 1.05, shoulderPuff: 1.5, skirtH: 0.4, armband: true,
+    legThick: 1, headSink: 0, armBend: 0.15,
   },
 };
 
-/** 队服件颜色（批 3 起）：奶娃围兜位/大肥鱼鳍边巾改白边垂片，压住蓝校服本体色，让垂片本身可辨；蓝校服辨识信号（torso/sleeve）不动。 */
-export const TEAM_APRON_COLOR = 0xf2f2ee;
+/** 蓝袖章颜色 = 经典队友的蓝校服色：皮肤款不穿蓝上衣，靠袖章保持「身上有蓝 = 捣蛋队友」。 */
+export const TEAM_ARMBAND_COLOR = PRANKSTER_TOP;
 
 export function hash(id: string): number {
   let h = 2166136261;

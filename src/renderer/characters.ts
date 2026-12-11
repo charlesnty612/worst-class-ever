@@ -7,7 +7,7 @@ import {
   BODY_SHAPES,
   PRANKSTER_TOP,
   SPECIES_LOOKS,
-  TEAM_APRON_COLOR,
+  TEAM_ARMBAND_COLOR,
   type SpeciesLook,
   type StudentSpecies,
   STUDENT_BASE,
@@ -19,16 +19,9 @@ import {
 } from './studentLooks';
 import {
   SCARF_TAIL_H,
-  apronGeometry,
-  babyFaceGeometry,
-  babyHairGeometry,
   bandageGeometry,
-  bellyGeometry,
   bowGeometry,
   collarGeometry,
-  doubaoBobGeometry,
-  fishHairGeometry,
-  fishTailGeometry,
   faceGeometries,
   glassesGeometries,
   hairGeometries,
@@ -42,6 +35,24 @@ import {
   tieGeometry,
   torsoGeometries,
 } from './studentGeometry';
+import { FISH_COLORS } from './speciesColors';
+import {
+  babyBodyGeometry,
+  babyFaceGeometry,
+  babyFeetGeometry,
+  bandGeometry,
+  doubaoBobGeometry,
+  doubaoCoatGeometry,
+  doubaoFaceGeometry,
+  doubaoScarfGeometry,
+  fishDressGeometry,
+  fishFaceGeometry,
+  fishHairGeometry,
+  fishShoesGeometry,
+  fishSkirtGeometry,
+  fishTailGeometry,
+  speciesHeadGeometry,
+} from './speciesGeometry';
 
 export { hash, studentDims, studentLook, STUDENT_BASE };
 export type { SpeciesLook, StudentSpecies };
@@ -92,14 +103,23 @@ export interface StudentCounts {
   skirt: number;
   headphones: number;
   bandage: number;
-  /** 物种计数（babyFace/doubaoBob/fishHair/fishTail/belly/apron 各一份） */
+  /** 皮肤计数（每帧至多 1 个 stu_p0 实例；袖章 / 袖口按手臂计） */
+  speciesHead: number;
   babyFace: number;
-  babyHair: number;
+  babyBody: number;
+  babyFeet: number;
+  doubaoFace: number;
   doubaoBob: number;
+  doubaoCoat: number;
+  doubaoScarf: number;
+  fishFace: number;
   fishHair: number;
+  fishDress: number;
+  fishSkirt: number;
   fishTail: number;
-  belly: number;
-  apron: number;
+  fishCuffs: number;
+  fishShoes: number;
+  armband: number;
 }
 
 export interface StudentParts {
@@ -128,14 +148,23 @@ export interface StudentParts {
   legs: THREE.InstancedMesh;
   headphones: THREE.InstancedMesh;
   bandage: THREE.InstancedMesh;
-  /** 批 2 物种网格（每帧至多 1 个 stu_p0 实例） */
+  /** 皮肤网格（每帧至多 1 个 stu_p0 实例；颜色烘在顶点色里，实例色只给头 / 豆包发 / 围巾 / 袖章 / 袖口） */
+  speciesHead: THREE.InstancedMesh;
   babyFace: THREE.InstancedMesh;
-  babyHair: THREE.InstancedMesh;
+  babyBody: THREE.InstancedMesh;
+  babyFeet: THREE.InstancedMesh;
+  doubaoFace: THREE.InstancedMesh;
   doubaoBob: THREE.InstancedMesh;
+  doubaoCoat: THREE.InstancedMesh;
+  doubaoScarf: THREE.InstancedMesh;
+  fishFace: THREE.InstancedMesh;
   fishHair: THREE.InstancedMesh;
+  fishDress: THREE.InstancedMesh;
+  fishSkirt: THREE.InstancedMesh;
   fishTail: THREE.InstancedMesh;
-  belly: THREE.InstancedMesh;
-  apron: THREE.InstancedMesh;
+  fishCuffs: THREE.InstancedMesh;
+  fishShoes: THREE.InstancedMesh;
+  armband: THREE.InstancedMesh;
   counts: StudentCounts;
   /** 步态状态（按 id 记录上一帧位置与步相），仅用于表现层动画 */
   walk: Map<string, WalkState>;
@@ -165,13 +194,22 @@ export function allStudentMeshes(parts: StudentParts): THREE.InstancedMesh[] {
     parts.legs,
     parts.headphones,
     parts.bandage,
+    parts.speciesHead,
     parts.babyFace,
-    parts.babyHair,
+    parts.babyBody,
+    parts.babyFeet,
+    parts.doubaoFace,
     parts.doubaoBob,
+    parts.doubaoCoat,
+    parts.doubaoScarf,
+    parts.fishFace,
     parts.fishHair,
+    parts.fishDress,
+    parts.fishSkirt,
     parts.fishTail,
-    parts.belly,
-    parts.apron,
+    parts.fishCuffs,
+    parts.fishShoes,
+    parts.armband,
   ];
 }
 
@@ -243,13 +281,22 @@ export function createStudentParts(scene: THREE.Scene, pool: number, opacity = 1
     legs: make(limbGeometry(), pool * 4),
     headphones: make(headphonesGeometry(), pool, 0.5),
     bandage: make(bandageGeometry(), pool, 0.9, true),
-    babyFace: make(babyFaceGeometry(), pool, 0.4, true, false),
-    babyHair: make(babyHairGeometry(), pool, 0.55),
+    speciesHead: make(speciesHeadGeometry(), pool, 0.78),
+    babyFace: make(babyFaceGeometry(), pool, 0.7, true, false),
+    babyBody: make(babyBodyGeometry(), pool, 0.82, true),
+    babyFeet: make(babyFeetGeometry(), pool, 0.7, true),
+    doubaoFace: make(doubaoFaceGeometry(), pool, 0.7, true, false),
     doubaoBob: make(doubaoBobGeometry(), pool, 0.55),
-    fishHair: make(fishHairGeometry(), pool, 0.55),
-    fishTail: make(fishTailGeometry(), pool),
-    belly: make(bellyGeometry(), pool, 0.82),
-    apron: make(apronGeometry(), pool, 0.7),
+    doubaoCoat: make(doubaoCoatGeometry(), pool, 0.85, true),
+    doubaoScarf: make(doubaoScarfGeometry(), pool, 0.85),
+    fishFace: make(fishFaceGeometry(), pool, 0.7, true, false),
+    fishHair: make(fishHairGeometry(), pool, 0.6, true),
+    fishDress: make(fishDressGeometry(), pool, 0.8, true),
+    fishSkirt: make(fishSkirtGeometry(), pool, 0.8, true),
+    fishTail: make(fishTailGeometry(), pool, 0.8, true),
+    fishCuffs: make(bandGeometry(), pool, 0.8),
+    fishShoes: make(fishShoesGeometry(), pool, 0.6, true),
+    armband: make(bandGeometry(false), pool, 0.8),
     counts: {
       face: face.map(() => 0),
       hair: hair.map(() => 0),
@@ -264,13 +311,22 @@ export function createStudentParts(scene: THREE.Scene, pool: number, opacity = 1
       skirt: 0,
       headphones: 0,
       bandage: 0,
+      speciesHead: 0,
       babyFace: 0,
-      babyHair: 0,
+      babyBody: 0,
+      babyFeet: 0,
+      doubaoFace: 0,
       doubaoBob: 0,
+      doubaoCoat: 0,
+      doubaoScarf: 0,
+      fishFace: 0,
       fishHair: 0,
+      fishDress: 0,
+      fishSkirt: 0,
       fishTail: 0,
-      belly: 0,
-      apron: 0,
+      fishCuffs: 0,
+      fishShoes: 0,
+      armband: 0,
     },
     walk: new Map(),
     lastTime: null,
@@ -405,6 +461,8 @@ export function updateStudentParts(
   time: number,
 ): void {
   let n = 0;
+  /** 经典头实例下标（皮肤款走 speciesHead，不占 parts.head） */
+  let headIdx = 0;
   const c = parts.counts;
   c.face.fill(0);
   c.hair.fill(0);
@@ -419,13 +477,22 @@ export function updateStudentParts(
   c.skirt = 0;
   c.headphones = 0;
   c.bandage = 0;
+  c.speciesHead = 0;
   c.babyFace = 0;
-  c.babyHair = 0;
+  c.babyBody = 0;
+  c.babyFeet = 0;
+  c.doubaoFace = 0;
   c.doubaoBob = 0;
+  c.doubaoCoat = 0;
+  c.doubaoScarf = 0;
+  c.fishFace = 0;
   c.fishHair = 0;
+  c.fishDress = 0;
+  c.fishSkirt = 0;
   c.fishTail = 0;
-  c.belly = 0;
-  c.apron = 0;
+  c.fishCuffs = 0;
+  c.fishShoes = 0;
+  c.armband = 0;
   const dt = parts.lastTime === null ? 0 : time - parts.lastTime;
   parts.lastTime = time;
 
@@ -440,19 +507,30 @@ export function updateStudentParts(
       !disguisePranksters && !s.isActive && s.id === 'stu_p0' && s.species && s.species !== 'classic' ? s.species : 'classic';
     const sp: SpeciesLook | null = species === 'classic' ? null : SPECIES_LOOKS[species];
     const look = sp
-      ? { ...look0, skin: sp.skin, hair: sp.hair, face: sp.face, top: sp.top, bottom: sp.bottom, pants: sp.pants, shoeStyle: sp.shoeStyle, neck: sp.neck, neckColor: sp.neckColor, glasses: sp.glasses, headphones: false, bandage: false }
+      ? {
+          ...look0,
+          skin: sp.skin, hair: sp.hair, face: sp.face, top: sp.top, sleeve: sp.sleeve, bottom: sp.bottom, pants: sp.pants,
+          shoeStyle: sp.shoeStyle, neck: sp.neck, neckColor: sp.neckColor, glasses: sp.glasses,
+          headphones: false, bandage: false,
+          body: sp.body, girth: sp.girth, legScale: sp.legScale, armScale: sp.armScale, limb: sp.limb,
+          headScale: sp.headScale, headShape: sp.headShape, height: sp.height,
+        }
       : look0;
-    const d = studentDims(look);
+    const d0 = studentDims(look);
+    const d = sp
+      ? { ...d0, torsoD: d0.torsoD * sp.depthMul, shoulderX: d0.shoulderX * sp.shoulderMul, hipX: d0.hipX * sp.hipMul }
+      : d0;
     const body = BODY_SHAPES[look.body];
-    // 学生模式：捣蛋队友穿蓝校服（只改上衣与袖子），其余全部按 look 画
+    // 学生模式：经典捣蛋队友穿蓝校服（只改上衣与袖子）；皮肤款穿自己的衣服，靠蓝袖章保住队友信号
     const prankster = !disguisePranksters && s.role === 'prankster';
-    const topColor = prankster ? PRANKSTER_TOP : look.top;
-    const sleeve = prankster ? 'long' : look.sleeve;
+    const topColor = sp ? sp.top : prankster ? PRANKSTER_TOP : look.top;
+    const sleeve = sp ? sp.sleeve : prankster ? 'long' : look.sleeve;
     const upperColor = sleeve === 'vest' ? SHIRT_WHITE : topColor;
     const foreColor = sleeve === 'short' ? look.skin : upperColor;
-    const thighColor = look.bottom === 'skirt' ? look.skin : look.pants;
-    const shinColor = look.bottom === 'pants' ? look.pants : look.skin;
-    const neckS = 0.85 + 0.45 * ((look.girth - 0.78) / 0.54);
+    const thighColor = sp ? sp.thigh : look.bottom === 'skirt' ? look.skin : look.pants;
+    const shinColor = sp ? sp.shin : look.bottom === 'pants' ? look.pants : look.skin;
+    const handColor = sp ? sp.hand : look.skin;
+    const neckS = sp ? 1 : 0.85 + 0.45 * ((look.girth - 0.78) / 0.54);
     const hasCollar = look.neck === 'tie' || look.neck === 'bow';
 
     yawQ.setFromAxisAngle(UP, s.rotationY);
@@ -477,6 +555,9 @@ export function updateStudentParts(
     const handS = 0.9 + 0.2 * d.limb;
     const thighT = 0.14 * d.limb;
     const shinT = 0.098 * d.limb;
+    const legMul = sp ? sp.legThick : 1;
+    const headSink = sp ? sp.headSink : 0;
+    const armBend = sp ? sp.armBend : 0.15;
 
     let armIdx = n * 4;
     let legIdx = n * 4;
@@ -495,11 +576,44 @@ export function updateStudentParts(
       hy: number,
       hz: number,
     ): void => {
-      const r = armT * 0.66;
+      const r = armT * 0.66 * (sp ? sp.shoulderPuff : 1);
       putBox(parts.shoulders, shoulderIdx++, ax, ay, az, r, r, r);
       putLimb(parts.arms, armIdx++, ax, ay, az, ex, ey, ez, armT);
       putLimb(parts.arms, armIdx++, ex, ey, ez, hx, hy, hz, foreT);
       putBox(parts.hands, handIdx++, hx, hy, hz, handS, handS, handS);
+      if (sp && sp.armband) {
+        // 蓝袖章：套在上臂 28%~66% 处、比手臂粗 22%（皮肤款不穿蓝上衣，靠它保住队友信号）。
+        // 再粗就会在两端露出「空心环」的豁口、看起来像折皱的布条；再细则被大肥鱼的泡泡袖吃掉。
+        const ai = c.armband++;
+        putLimb(
+          parts.armband,
+          ai,
+          ax + (ex - ax) * 0.28,
+          ay + (ey - ay) * 0.28,
+          az + (ez - az) * 0.28,
+          ax + (ex - ax) * 0.66,
+          ay + (ey - ay) * 0.66,
+          az + (ez - az) * 0.66,
+          armT * 1.22,
+        );
+        parts.armband.setColorAt(ai, color.setHex(TEAM_ARMBAND_COLOR));
+      }
+      if (species === 'fish') {
+        // 白荷叶袖口：前臂 72%~95% 处
+        const ci = c.fishCuffs++;
+        putLimb(
+          parts.fishCuffs,
+          ci,
+          ex + (hx - ex) * 0.72,
+          ey + (hy - ey) * 0.72,
+          ez + (hz - ez) * 0.72,
+          ex + (hx - ex) * 0.95,
+          ey + (hy - ey) * 0.95,
+          ez + (hz - ez) * 0.95,
+          foreT * 1.3,
+        );
+        parts.fishCuffs.setColorAt(ci, color.setHex(FISH_COLORS.white));
+      }
     };
 
     /** 腿（髋 → 膝 → 踝）+ 鞋。shoePitch 为鞋绕 x 轴的俯仰（脚尖朝上为正）。 */
@@ -515,12 +629,23 @@ export function updateStudentParts(
       az: number,
       shoePitch = 0,
     ): void => {
-      putLimb(parts.legs, legIdx++, hx, hy, hz, kx, ky, kz, thighT);
-      putLimb(parts.legs, legIdx++, kx, ky, kz, ax, ay, az, shinT);
+      putLimb(parts.legs, legIdx++, hx, hy, hz, kx, ky, kz, thighT * legMul);
+      putLimb(parts.legs, legIdx++, kx, ky, kz, ax, ay, az, shinT * legMul);
       pitchQ.setFromAxisAngle(RIGHT, shoePitch);
-      const si = c.shoes[look.shoeStyle]++;
-      putBox(parts.shoes[look.shoeStyle], si, ax, ay - 0.034, az, 1, 1, 1, pitchQ);
-      parts.shoes[look.shoeStyle].setColorAt(si, color.setHex(0xffffff));
+      if (species === 'baby') {
+        const fi = c.babyFeet++;
+        // 粗腿配大一点的脚掌（脚底约低 1cm，被地板吃掉，不影响观感）
+        putBox(parts.babyFeet, fi, ax, ay - 0.034, az, 1.25, 1.25, 1.25, pitchQ);
+        parts.babyFeet.setColorAt(fi, color.setHex(0xffffff));
+      } else if (species === 'fish') {
+        const fi = c.fishShoes++;
+        putBox(parts.fishShoes, fi, ax, ay - 0.034, az, 1, 1, 1, pitchQ);
+        parts.fishShoes.setColorAt(fi, color.setHex(0xffffff));
+      } else {
+        const si = c.shoes[look.shoeStyle]++;
+        putBox(parts.shoes[look.shoeStyle], si, ax, ay - 0.034, az, 1, 1, 1, pitchQ);
+        parts.shoes[look.shoeStyle].setColorAt(si, color.setHex(0xffffff));
+      }
     };
 
     /**
@@ -531,36 +656,36 @@ export function updateStudentParts(
       headQ.setFromEuler(headEuler.set(pitch, yawOff, roll, 'YXZ'));
       localM.compose(vPos.set(0, y, z), headQ, vScale.set(d.headRx, d.headRy, d.headRz));
       outM.multiplyMatrices(worldM, localM);
-      parts.head.setMatrixAt(n, outM);
-      parts.head.setColorAt(n, color.setHex(look.skin));
-      if (species === 'baby') {
-        const bf = c.babyFace++;
-        parts.babyFace.setMatrixAt(bf, outM);
-        parts.babyFace.setColorAt(bf, color.setHex(0xffffff));
-      } else {
-        const fi = c.face[look.face]++;
-        parts.face[look.face].setMatrixAt(fi, outM);
-        parts.face[look.face].setColorAt(fi, color.setHex(0xffffff));
+      if (sp) {
+        // 皮肤：光头球 + 专用脸 + 专用发（颜色烘在几何里，实例色只给头 / 豆包发）
+        const shi = c.speciesHead++;
+        parts.speciesHead.setMatrixAt(shi, outM);
+        parts.speciesHead.setColorAt(shi, color.setHex(look.skin));
+        const face = species === 'baby' ? parts.babyFace : species === 'doubao' ? parts.doubaoFace : parts.fishFace;
+        const fi = species === 'baby' ? c.babyFace++ : species === 'doubao' ? c.doubaoFace++ : c.fishFace++;
+        face.setMatrixAt(fi, outM);
+        face.setColorAt(fi, color.setHex(0xffffff));
+        if (species === 'doubao') {
+          const i = c.doubaoBob++;
+          parts.doubaoBob.setMatrixAt(i, outM);
+          parts.doubaoBob.setColorAt(i, color.setHex(sp.hair));
+        } else if (species === 'fish') {
+          const i = c.fishHair++;
+          parts.fishHair.setMatrixAt(i, outM);
+          parts.fishHair.setColorAt(i, color.setHex(0xffffff));
+        }
+        return;
       }
+      const hi = headIdx++;
+      parts.head.setMatrixAt(hi, outM);
+      parts.head.setColorAt(hi, color.setHex(look.skin));
+      const fi = c.face[look.face]++;
+      parts.face[look.face].setMatrixAt(fi, outM);
+      parts.face[look.face].setColorAt(fi, color.setHex(0xffffff));
       const hs = look.hairStyle;
-      // 物种头顶走专用网格；经典发型（含豆包波波下巴收齐）按 species 分支
-      if (species === 'baby') {
-        const i = c.babyHair++;
-        parts.babyHair.setMatrixAt(i, outM);
-        parts.babyHair.setColorAt(i, color.setHex(sp ? sp.hair : look.hair));
-      } else if (species === 'doubao') {
-        const i = c.doubaoBob++;
-        parts.doubaoBob.setMatrixAt(i, outM);
-        parts.doubaoBob.setColorAt(i, color.setHex(sp ? sp.hair : look.hair));
-      } else if (species === 'fish') {
-        const i = c.fishHair++;
-        parts.fishHair.setMatrixAt(i, outM);
-        parts.fishHair.setColorAt(i, color.setHex(sp ? sp.hair : look.hair));
-      } else {
-        const hi = c.hair[hs]++;
-        parts.hair[hs].setMatrixAt(hi, outM);
-        parts.hair[hs].setColorAt(hi, color.setHex(hs === BEANIE_STYLE ? look.beanie : look.hair));
-      }
+      const hwi = c.hair[hs]++;
+      parts.hair[hs].setMatrixAt(hwi, outM);
+      parts.hair[hs].setColorAt(hwi, color.setHex(hs === BEANIE_STYLE ? look.beanie : look.hair));
       if (look.glasses > 0) {
         const gi = c.glasses[look.glasses - 1]++;
         parts.glasses[look.glasses - 1].setMatrixAt(gi, outM);
@@ -586,6 +711,24 @@ export function updateStudentParts(
       torsoH: number,
     ): { shoulderY: number; shoulderZ: number; headY: number; headZ: number } => {
       leanQ.setFromAxisAngle(RIGHT, -lean);
+      if (sp) {
+        // 皮肤躯干件：奶娃梨形身 / 豆包大衣 / 大肥鱼女仆上衣（颜色烘在几何里）
+        const mesh = species === 'baby' ? parts.babyBody : species === 'doubao' ? parts.doubaoCoat : parts.fishDress;
+        const i = species === 'baby' ? c.babyBody++ : species === 'doubao' ? c.doubaoCoat++ : c.fishDress++;
+        putBox(mesh, i, 0, cy, cz, d.torsoW, torsoH, d.torsoD, leanQ);
+        mesh.setColorAt(i, color.setHex(0xffffff));
+        if (species === 'doubao') {
+          // 深红长围巾：绕脖子一圈 + 垂在胸前的一截（垂片已做在几何里）
+          const [sTopY, sTopZ] = leanPoint(torsoH / 2, 0, lean);
+          const j = c.doubaoScarf++;
+          putBox(parts.doubaoScarf, j, 0, cy + sTopY - 0.012, cz + sTopZ, neckS, neckS, neckS, leanQ);
+          parts.doubaoScarf.setColorAt(j, color.setHex(sp.neckColor));
+        }
+        const [shY, shZ] = leanPoint(torsoH / 2 - 0.05, 0, lean);
+        // 头往下沉 headSink（躯干顶已相应抬高 ⇒ 头顶高度不变），梨形身与头连成一体
+        const [hdY, hdZ] = leanPoint(torsoH / 2 + STUDENT_BASE.headGap + d.headRy - headSink, 0, lean);
+        return { shoulderY: cy + shY, shoulderZ: cz + shZ, headY: cy + hdY, headZ: cz + hdZ };
+      }
       const ti = c.torso[look.body]++;
       putBox(parts.torso[look.body], ti, 0, cy, cz, d.torsoW, torsoH, d.torsoD, leanQ);
       parts.torso[look.body].setColorAt(ti, color.setHex(topColor));
@@ -633,18 +776,6 @@ export function updateStudentParts(
         putOnChest(parts.scarfTail, j, torsoH / 2 - 0.03 - (tailH * neckS) / 2, 0.018, tailH / SCARF_TAIL_H, 0.042 * neckS);
         parts.scarfTail.setColorAt(j, color.setHex(look.neckColor));
       }
-      // 批 2 物种躯干件：肚皮与躯干同一实例矩阵（贴片几何已做在躯干上沿语义里，外推一层防 Z-fight）；
-      // 队服垂片挂胸前斜面（奶娃围兜位 / 大肥鱼鳍边巾），颜色走 prankster 蓝保队友信号。
-      if (sp && sp.bellyVisible) {
-        const bi = c.belly++;
-        putBox(parts.belly, bi, 0, cy, cz, d.torsoW, torsoH, d.torsoD, leanQ);
-        parts.belly.setColorAt(bi, color.setHex(species === 'baby' ? 0xf7ead0 : 0xe8f4ff));
-      }
-      if (species === 'baby' || species === 'fish') {
-        const ai = c.apron++;
-        putOnChest(parts.apron, ai, torsoH / 2 - 0.16, 0.02, 1);
-        parts.apron.setColorAt(ai, color.setHex(sp ? sp.apronColor : TEAM_APRON_COLOR));
-      }
       const [shY, shZ] = leanPoint(torsoH / 2 - 0.05, 0, lean);
       const [hdY, hdZ] = leanPoint(torsoH / 2 + STUDENT_BASE.headGap + d.headRy, 0, lean);
       return { shoulderY: cy + shY, shoulderZ: cz + shZ, headY: cy + hdY, headZ: cz + hdZ };
@@ -652,6 +783,23 @@ export function updateStudentParts(
 
     /** 裙子：站着垂下来；坐着 / 趴着时放平盖住大腿。 */
     const putSkirt = (x: number, y: number, z: number, flat: boolean): void => {
+      if (species === 'fish') {
+        // 大肥鱼女仆裙（分片 + 围裙片 + 荷叶边）+ 臀后的鲸尾
+        const i = c.fishSkirt++;
+        const hipW = d.torsoW * body.bottom * 1.2;
+        const depth = d.torsoD * body.depthBottom * 1.25;
+        if (flat) {
+          skirtQ.setFromAxisAngle(RIGHT, Math.PI / 2);
+          putBox(parts.fishSkirt, i, x, y + 0.04, z, hipW, 0.36, 0.1, skirtQ);
+        } else {
+          putBox(parts.fishSkirt, i, x, y + 0.03, z, hipW, sp ? sp.skirtH : 0.27, depth);
+        }
+        parts.fishSkirt.setColorAt(i, color.setHex(0xffffff));
+        const fi = c.fishTail++;
+        putBox(parts.fishTail, fi, x, y + 0.02, z + 0.16, 1, 1, 1, IDENTITY);
+        parts.fishTail.setColorAt(fi, color.setHex(0xffffff));
+        return;
+      }
       if (look.bottom !== 'skirt') return;
       const i = c.skirt++;
       // 裙子几何是单位直径：上沿正好盖住髋宽，下沿外扩 1.2 倍
@@ -664,11 +812,6 @@ export function updateStudentParts(
         putBox(parts.skirt, i, x, y + 0.03, z, hipW, 0.27, depth);
       }
       parts.skirt.setColorAt(i, color.setHex(look.pants));
-      if (species === 'fish') {
-        const fi = c.fishTail++;
-        putBox(parts.fishTail, fi, x, y - 0.22, z + 0.22, hipW * 1.15, 0.34, depth, flat ? skirtQ : IDENTITY);
-        parts.fishTail.setColorAt(fi, color.setHex(look.pants));
-      }
     };
 
     if (s.posture === 'crawling') {
@@ -676,25 +819,34 @@ export function updateStudentParts(
       const ph = ws.phase;
       const swing = crawl * 0.07;
       leanQ.setFromAxisAngle(RIGHT, -Math.PI / 2);
-      const ti = c.torso[look.body]++;
-      putBox(parts.torso[look.body], ti, 0, 0.2, 0.08, d.torsoW, 0.56, d.torsoD, leanQ);
-      parts.torso[look.body].setColorAt(ti, color.setHex(topColor));
-      // 趴姿肚皮：与躯干同矩阵同放平旋转（putTorso 只管坐/站，趴姿手写分支须单独补，否则匍匐时肚皮消失）
-      if (sp && sp.bellyVisible) {
-        const bi = c.belly++;
-        putBox(parts.belly, bi, 0, 0.2, 0.08, d.torsoW, 0.56, d.torsoD, leanQ);
-        parts.belly.setColorAt(bi, color.setHex(species === 'baby' ? 0xf7ead0 : 0xe8f4ff));
-      }
-      // 领子 / 围巾跟着躯干一起放平（躯干的「上」此时朝前），否则这个实例会留在原点
-      if (hasCollar) {
-        const i = c.collar++;
-        putBox(parts.collar, i, 0, 0.2, 0.08 - 0.284, neckS, neckS, neckS, leanQ);
-        parts.collar.setColorAt(i, color.setHex(COLLAR));
-      }
-      if (look.neck === 'scarf') {
-        const i = c.scarf++;
-        putBox(parts.scarf, i, 0, 0.2, 0.08 - 0.292, neckS, neckS, neckS, leanQ);
-        parts.scarf.setColorAt(i, color.setHex(look.neckColor));
+      // 趴姿躯干中心高度：躯干半厚超过 0.11（奶娃的圆梨身）时抬到半厚，否则肚子会扎进地板
+      const crawlY = Math.max(0.2, d.torsoD / 2);
+      if (sp) {
+        // 皮肤躯干件（putTorso 只管坐/站，趴姿手写分支须单独补，否则匍匐时身体消失）
+        const mesh = species === 'baby' ? parts.babyBody : species === 'doubao' ? parts.doubaoCoat : parts.fishDress;
+        const i = species === 'baby' ? c.babyBody++ : species === 'doubao' ? c.doubaoCoat++ : c.fishDress++;
+        putBox(mesh, i, 0, crawlY, 0.08, d.torsoW, 0.56, d.torsoD, leanQ);
+        mesh.setColorAt(i, color.setHex(0xffffff));
+        if (species === 'doubao') {
+          const j = c.doubaoScarf++;
+          putBox(parts.doubaoScarf, j, 0, crawlY, 0.08 - 0.292, neckS, neckS, neckS, leanQ);
+          parts.doubaoScarf.setColorAt(j, color.setHex(sp.neckColor));
+        }
+      } else {
+        const ti = c.torso[look.body]++;
+        putBox(parts.torso[look.body], ti, 0, 0.2, 0.08, d.torsoW, 0.56, d.torsoD, leanQ);
+        parts.torso[look.body].setColorAt(ti, color.setHex(topColor));
+        // 领子 / 围巾跟着躯干一起放平（躯干的「上」此时朝前），否则这个实例会留在原点
+        if (hasCollar) {
+          const i = c.collar++;
+          putBox(parts.collar, i, 0, 0.2, 0.08 - 0.284, neckS, neckS, neckS, leanQ);
+          parts.collar.setColorAt(i, color.setHex(COLLAR));
+        }
+        if (look.neck === 'scarf') {
+          const i = c.scarf++;
+          putBox(parts.scarf, i, 0, 0.2, 0.08 - 0.292, neckS, neckS, neckS, leanQ);
+          parts.scarf.setColorAt(i, color.setHex(look.neckColor));
+        }
       }
       putBox(parts.pelvis, n, 0, 0.19, 0.38, d.torsoW * 0.82, 0.15, 0.2);
       putSkirt(0, 0.19, 0.38, true);
@@ -713,7 +865,7 @@ export function updateStudentParts(
       const stretch = s.role === 'npc' && s.npcPose === 'stretch';
       const hipY = STUDENT_BASE.seatHipY;
       const torsoBottom = hipY - 0.03;
-      const torsoTop = d.seatTop - 2 * d.headRy - STUDENT_BASE.headGap;
+      const torsoTop = d.seatTop - 2 * d.headRy - STUDENT_BASE.headGap + headSink;
       const torsoH = Math.max(STUDENT_BASE.minTorsoH, torsoTop - torsoBottom);
       putBox(parts.pelvis, n, 0, hipY + 0.03, tz - 0.01, d.torsoW * 0.82, 0.15, 0.22);
       putSkirt(0, hipY, tz - 0.03, true);
@@ -791,7 +943,7 @@ export function updateStudentParts(
       }
       const hipY = STUDENT_BASE.ankleY + reachMax;
       const torsoBottom = hipY - 0.05;
-      const torsoTop = d.standTop - 2 * d.headRy - STUDENT_BASE.headGap;
+      const torsoTop = d.standTop - 2 * d.headRy - STUDENT_BASE.headGap + headSink;
       const torsoH = Math.max(STUDENT_BASE.minTorsoH, torsoTop - torsoBottom);
       putBox(parts.pelvis, n, 0, hipY + 0.01, 0, d.torsoW * 0.82, 0.15, 0.2);
       putSkirt(0, hipY, 0, false);
@@ -833,7 +985,7 @@ export function updateStudentParts(
         }
         const p = ph + (side === 0 ? 0 : Math.PI);
         const al = -gait * 0.5 * Math.sin(p) + (s.posture === 'stunned' ? 0.12 : 0);
-        const be = al + 0.15 + gait * 0.45;
+        const be = al + armBend + gait * 0.45;
         const ex = sgn * (sx + 0.02);
         const ey = t.shoulderY - d.upperArm * Math.cos(al);
         const ez = t.shoulderZ - d.upperArm * Math.sin(al);
@@ -858,11 +1010,11 @@ export function updateStudentParts(
       parts.arms.setColorAt(k, color.setHex(k % 2 === 0 ? upperColor : foreColor));
       parts.legs.setColorAt(k, color.setHex(k % 2 === 0 ? thighColor : shinColor));
     }
-    for (let k = n * 2; k < n * 2 + 2; k++) parts.hands.setColorAt(k, color.setHex(look.skin));
+    for (let k = n * 2; k < n * 2 + 2; k++) parts.hands.setColorAt(k, color.setHex(handColor));
     n++;
   }
 
-  parts.head.count = n;
+  parts.head.count = headIdx;
   for (let i = 0; i < parts.face.length; i++) parts.face[i].count = c.face[i];
   for (let i = 0; i < parts.hair.length; i++) parts.hair[i].count = c.hair[i];
   for (let i = 0; i < parts.torso.length; i++) parts.torso[i].count = c.torso[i];
@@ -876,13 +1028,22 @@ export function updateStudentParts(
   parts.skirt.count = c.skirt;
   parts.headphones.count = c.headphones;
   parts.bandage.count = c.bandage;
+  parts.speciesHead.count = c.speciesHead;
   parts.babyFace.count = c.babyFace;
-  parts.babyHair.count = c.babyHair;
+  parts.babyBody.count = c.babyBody;
+  parts.babyFeet.count = c.babyFeet;
+  parts.doubaoFace.count = c.doubaoFace;
   parts.doubaoBob.count = c.doubaoBob;
+  parts.doubaoCoat.count = c.doubaoCoat;
+  parts.doubaoScarf.count = c.doubaoScarf;
+  parts.fishFace.count = c.fishFace;
   parts.fishHair.count = c.fishHair;
+  parts.fishDress.count = c.fishDress;
+  parts.fishSkirt.count = c.fishSkirt;
   parts.fishTail.count = c.fishTail;
-  parts.belly.count = c.belly;
-  parts.apron.count = c.apron;
+  parts.fishCuffs.count = c.fishCuffs;
+  parts.fishShoes.count = c.fishShoes;
+  parts.armband.count = c.armband;
   parts.shoulders.count = n * 2;
   parts.pelvis.count = n;
   parts.arms.count = n * 4;

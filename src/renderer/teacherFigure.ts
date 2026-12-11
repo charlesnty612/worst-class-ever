@@ -3,6 +3,23 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Vec3 } from '../types/game';
 import type { SkinId } from '../data/characters';
 import { ellipsoid, limbGeometrySized, merge, shoeGeometry, strut, tinted } from './figureGeometry';
+import { BABY_COLORS, DOUBAO_COLORS, FISH_COLORS } from './speciesColors';
+import {
+  babyBodyGeometry,
+  babyFaceGeometry,
+  babyFeetGeometry,
+  doubaoBobGeometry,
+  doubaoCoatGeometry,
+  doubaoFaceGeometry,
+  doubaoScarfGeometry,
+  fishDressGeometry,
+  fishFaceGeometry,
+  fishHairGeometry,
+  fishShoesGeometry,
+  fishSkirtGeometry,
+  fishTailGeometry,
+  speciesHeadGeometry,
+} from './speciesGeometry';
 
 /**
  * 程序化老师（「抽象玩偶」风格）：大头 + 秃顶两鬓 + 大鼻子 + 圆眼镜 + 八字胡 + 西装（翻领 / 衬衫 / 红领带）
@@ -145,71 +162,10 @@ function suitTorsoGeometry(bellyExtra = 0): THREE.BufferGeometry {
   return g;
 }
 
-/** 皮带下摆：盖住腰与裤腰交界，避免躯干缩放后露出空隙（真实尺寸）。 */
-function beltBandGeometry(): THREE.BufferGeometry {
-  return new THREE.CylinderGeometry(0.94, 1.02, 0.2, 20).scale(TORSO_W / 2, 1, TORSO_D / 2);
-}
 
-/** T1 奶娃老师头顶附件：黄色圆发卷 + 双侧眼球凸起的极简版（成人头空间，单位与经典头共尺）。 */
-function babyTeacherHairGeometry(): THREE.BufferGeometry {
-  return merge([
-    ellipsoid(0.07, 0.07, 0.07, 0.084, HEAD_C + 0.17, -0.05, 10, 8),
-    ellipsoid(0.07, 0.07, 0.07, -0.084, HEAD_C + 0.17, -0.05, 10, 8),
-    new THREE.TorusGeometry(0.045, 0.018, 6, 12).rotateX(0.5).translate(0, HEAD_C + 0.23, 0.02),
-  ]);
-}
-
-/** T2 豆包老师短波波发：下巴收齐的发壳（成人头空间）+ 顶部小发簇；不盖脸正前方，下巴包住形成短波波轮廓。 */
-function doubaoTeacherHairGeometry(): THREE.BufferGeometry {
-  return merge([
-    new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52)
-      .scale(HEAD_RX + 0.016, HEAD_RY + 0.014, HEAD_RZ + 0.018)
-      .translate(0, HEAD_C + 0.01, 0.012),
-    ellipsoid(0.17, 0.19, 0.15, 0, HEAD_C - 0.14, 0.06, 12, 8),
-    ellipsoid(0.05, 0.09, 0.04, 0, HEAD_C + 0.2, -0.14, 8, 6),
-  ]);
-}
-
-/** T3 大肥鱼老师蓝白鲸头附件：蓝发顶 + 前倾背鳍 + 两侧小鲸鳍；背鳍前倾保留背身可读性。 */
-function fishTeacherHairGeometry(): THREE.BufferGeometry {
-  return merge([
-    new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)
-      .scale(HEAD_RX + 0.015, HEAD_RY + 0.013, HEAD_RZ + 0.017)
-      .translate(0, HEAD_C + 0.012, 0.008),
-    ellipsoid(0.035, 0.11, 0.07, 0, HEAD_C + 0.22, 0.08, 10, 8).rotateX(0.55),
-    ellipsoid(0.035, 0.1, 0.06, 0.19, HEAD_C + 0.02, 0.02, 10, 8).rotateZ(-0.35),
-    ellipsoid(0.035, 0.1, 0.06, -0.19, HEAD_C + 0.02, 0.02, 10, 8).rotateZ(0.35),
-  ]);
-}
-
-/** T1 奶娃老师极简脸：绿眼+龅牙大口（成人头空间）；圆眼镜与鼻头另行保留为朝向标记。 */
-function babyTeacherFaceGeometry(): THREE.BufferGeometry {
-  const p: THREE.BufferGeometry[] = [];
-  for (const sx of [1, -1]) {
-    p.push(tinted(ellipsoid(0.02, 0.026, 0.012, sx * 0.078, HEAD_C + 0.018, -0.19, 10, 8), 0x2e7d32));
-    p.push(tinted(new THREE.BoxGeometry(0.055, 0.014, 0.014).translate(sx * 0.08, HEAD_C + 0.09, -0.186), HAIR));
-  }
-  p.push(tinted(ellipsoid(0.045, 0.026, 0.012, 0, HEAD_C - 0.115, -0.186, 12, 8), MOUTH));
-  for (const sx of [1, -1]) {
-    p.push(tinted(new THREE.BoxGeometry(0.02, 0.028, 0.01).translate(sx * 0.022, HEAD_C - 0.102, -0.196), 0xffffff));
-  }
-  return merge(p);
-}
-
-/** T3 大肥鱼老师腮线眉：弧眉代替八字胡（成人头空间）；鱼唇前突在工厂里另作鼻头强化。 */
-function fishTeacherFaceGeometry(): THREE.BufferGeometry {
-  const p: THREE.BufferGeometry[] = [];
-  for (const sx of [1, -1]) {
-    p.push(tinted(ellipsoid(0.04, 0.028, 0.012, sx * 0.078, HEAD_C + 0.018, -0.19, 10, 8), EYE));
-    p.push(
-      tinted(
-        new THREE.TorusGeometry(0.045, 0.011, 6, 12, Math.PI).rotateZ(-sx * 0.18).translate(sx * 0.08, HEAD_C + 0.085, -0.186),
-        0x3a7bd5,
-      ),
-    );
-  }
-  p.push(tinted(ellipsoid(0.026, 0.008, 0.008, 0, HEAD_C - 0.128, -0.184, 8, 4), MOUTH));
-  return merge(p);
+/** 把单位头空间（半径 1、-z 朝前）的皮肤几何贴到老师头上（老师头心在 HEAD_C、三轴 HEAD_RX/RY/RZ）。 */
+function toTeacherHead(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  return geo.scale(HEAD_RX, HEAD_RY, HEAD_RZ).translate(0, HEAD_C, 0);
 }
 
 export type TeacherSkin = SkinId | 'classic';
@@ -246,63 +202,86 @@ export function createTeacherFigure(skinArg: TeacherSkin = 'classic'): TeacherFi
   };
 
   const skinId = skinArg === 'classic' ? undefined : skinArg;
-  const suit = mat(skinId === 'doubao' ? 0x23232a : skinId === 'fish' ? 0x3a7bd5 : SUIT, 0.75);
-  const lapel = mat(skinId === 'doubao' ? 0x1a1a20 : skinId === 'fish' ? 0x2f66b3 : LAPEL, 0.7);
-  const shirt = mat(skinId === 'doubao' ? 0x1c1c22 : SHIRT, 0.8);
+  const isBaby = skinId === 'baby';
+  const isDoubao = skinId === 'doubao';
+  const isFish = skinId === 'fish';
+  const suit = mat(isDoubao ? DOUBAO_COLORS.coat : isFish ? FISH_COLORS.navy : isBaby ? BABY_COLORS.skin : SUIT, 0.75);
+  const lapel = mat(LAPEL, 0.7);
+  const shirt = mat(SHIRT, 0.8);
   const tie = mat(TIE, 0.65);
-  const trousers = mat(TROUSERS, 0.8);
-  const skin = mat(skinId === 'baby' ? 0xf5d76e : SKIN, 0.8);
-  const hair = mat(skinId === 'baby' ? 0xf5d76e : skinId === 'fish' ? 0x3a7bd5 : HAIR, 0.6);
+  const trousers = mat(isBaby ? BABY_COLORS.skin : isFish ? FISH_COLORS.white : TROUSERS, 0.8);
+  const skin = mat(isBaby ? BABY_COLORS.skin : isDoubao ? DOUBAO_COLORS.skin : isFish ? FISH_COLORS.skin : SKIN, 0.8);
+  const hair = mat(isDoubao ? DOUBAO_COLORS.hair : HAIR, 0.6);
   const dark = mat(DARK, 0.45);
 
   // ── 躯干 ──
-  add(body, suitTorsoGeometry(skinId === 'fish' ? 0.07 : 0), suit, 0, TORSO_Y, 0).scale.set(TORSO_W, TORSO_H, TORSO_D);
+  if (isBaby) {
+    // 奶娃：纯黄梨形身 + 米色肚皮（不穿衣服）。梨形在单位空间里向下多伸出 0.38，
+    // 这里把整只梨拉到 0.95m 高、顶口顶在颈位 ⇒ 梨底盖住大腿上段，露出来的腿只剩一小截。
+    const pearH = 1.05;
+    add(body, babyBodyGeometry(), vcMat(0.82), 0, NECK_Y - pearH * (0.5 / 1.38), 0).scale.set(0.66, pearH / 1.38, 0.46);
+  } else if (isDoubao) {
+    // 豆包：米色大衣 + 宽翻领 + 黑色内搭
+    add(body, doubaoCoatGeometry(), vcMat(0.85), 0, TORSO_Y, 0).scale.set(TORSO_W, TORSO_H, TORSO_D);
+  } else if (isFish) {
+    // 大肥鱼：深蓝女仆上衣 + 白围裙胸片 + 领口荷叶边 + 黑丝带
+    add(body, fishDressGeometry(), vcMat(0.8), 0, TORSO_Y, 0).scale.set(TORSO_W, TORSO_H, TORSO_D);
+  } else {
+    add(body, suitTorsoGeometry(0), suit, 0, TORSO_Y, 0).scale.set(TORSO_W, TORSO_H, TORSO_D);
+  }
   add(body, new RoundedBoxGeometry(0.46, 0.19, 0.26, 2, 0.07), trousers, 0, HIP_Y + 0.02, 0);
-  // 衬衫 V 区（越往下越窄）+ 领带 + 翻领
-  const shirtGeo = new THREE.BoxGeometry(0.2, 0.36, 0.02);
-  {
-    const pos = shirtGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const t = (pos.getY(i) + 0.18) / 0.36;
-      pos.setX(i, pos.getX(i) * (0.12 + 0.88 * t));
+  if (!skinId) {
+    // 经典西装：衬衫 V 区（越往下越窄）+ 领带 + 翻领 + 领口
+    const shirtGeo = new THREE.BoxGeometry(0.2, 0.36, 0.02);
+    {
+      const pos = shirtGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const t = (pos.getY(i) + 0.18) / 0.36;
+        pos.setX(i, pos.getX(i) * (0.12 + 0.88 * t));
+      }
     }
-  }
-  add(body, shirtGeo, shirt, 0, TORSO_Y + 0.06, -TORSO_D / 2 - 0.012);
-  const tieGeo = new THREE.BoxGeometry(0.054, 0.28, 0.016);
-  {
-    const pos = tieGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const t = (pos.getY(i) + 0.14) / 0.28;
-      pos.setX(i, pos.getX(i) * (0.5 + 0.5 * t));
+    add(body, shirtGeo, shirt, 0, TORSO_Y + 0.06, -TORSO_D / 2 - 0.012);
+    const tieGeo = new THREE.BoxGeometry(0.054, 0.28, 0.016);
+    {
+      const pos = tieGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const t = (pos.getY(i) + 0.14) / 0.28;
+        pos.setX(i, pos.getX(i) * (0.5 + 0.5 * t));
+      }
     }
+    add(body, tieGeo, tie, 0, TORSO_Y + 0.05, -TORSO_D / 2 - 0.026);
+    add(body, new THREE.BoxGeometry(0.06, 0.046, 0.022), tie, 0, TORSO_Y + 0.2, -TORSO_D / 2 - 0.024);
+    for (const sx of [1, -1]) {
+      const g = add(body, new THREE.BoxGeometry(0.064, 0.37, 0.016), lapel, sx * 0.08, TORSO_Y + 0.06, -TORSO_D / 2 - 0.025);
+      // 翻领沿衬衫 V 区的斜边：上端靠外、下端靠里
+      g.rotation.z = -sx * 0.3;
+    }
+    add(body, new THREE.TorusGeometry(0.085, 0.017, 6, 14).rotateX(Math.PI / 2 + 0.2), shirt, 0, NECK_Y - 0.006, 0);
   }
-  add(body, tieGeo, tie, 0, TORSO_Y + 0.05, -TORSO_D / 2 - 0.026);
-  add(body, new THREE.BoxGeometry(0.06, 0.046, 0.022), tie, 0, TORSO_Y + 0.2, -TORSO_D / 2 - 0.024);
-  for (const sx of [1, -1]) {
-    const g = add(body, new THREE.BoxGeometry(0.064, 0.37, 0.016), lapel, sx * 0.08, TORSO_Y + 0.06, -TORSO_D / 2 - 0.025);
-    // 翻领沿衬衫 V 区的斜边：上端靠外、下端靠里
-    g.rotation.z = -sx * 0.3;
+  if (isDoubao) {
+    // 深红长围巾：绕脖子一圈 + 垂在胸前的一截
+    add(body, doubaoScarfGeometry(), mat(DOUBAO_COLORS.scarf, 0.85), 0, NECK_Y - 0.005, -0.02).scale.setScalar(1.15);
   }
-  add(body, new THREE.TorusGeometry(0.085, 0.017, 6, 14).rotateX(Math.PI / 2 + 0.2), shirt, 0, NECK_Y - 0.006, 0);
-  if (skinId === 'doubao') {
-    // T2 职场工牌位：胸前小白牌（无字，避免品牌元素）
-    add(body, new THREE.BoxGeometry(0.055, 0.08, 0.012), mat(0xf2f2ee, 0.6), 0.11, TORSO_Y + 0.1, -TORSO_D / 2 - 0.035);
-  }
-  if (skinId === 'fish') {
-    // T3 白肚：下腹浅色带（与学生鲸肚同色系），盖住腰线避免大肚版躯干露腰
-    add(body, beltBandGeometry(), mat(0xe8f4ff, 0.8), 0, HIP_Y + 0.06, 0);
+  if (isFish) {
+    // 女仆裙（分片 + 围裙片 + 荷叶边）+ 臀后的鲸尾
+    add(body, fishSkirtGeometry(), vcMat(0.8), 0, HIP_Y + 0.12, 0).scale.set(0.62, 0.42, 0.44);
+    add(body, fishTailGeometry(), vcMat(0.8), 0, HIP_Y + 0.02, 0.2);
   }
 
   // ── 头（枢轴在躯干顶，可抬头 / 低头） ──
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, NECK_Y, 0);
+  // 奶娃：头整体下沉 5cm 咬进梨形身的顶口（眼镜 / 鼻子等朝向标记都在 headGroup 里，一起动）
+  headGroup.position.set(0, NECK_Y - (isBaby ? 0.05 : 0), 0);
   body.add(headGroup);
-  add(headGroup, headGeometry(), skin);
-  add(headGroup, skinId === 'baby' ? babyTeacherHairGeometry() : skinId === 'doubao' ? doubaoTeacherHairGeometry() : skinId === 'fish' ? fishTeacherHairGeometry() : hairGeometry(), hair);
+  add(headGroup, skinId ? toTeacherHead(speciesHeadGeometry()) : headGeometry(), skin);
+  if (isDoubao) add(headGroup, toTeacherHead(doubaoBobGeometry()), hair);
+  else if (isFish) add(headGroup, toTeacherHead(fishHairGeometry()), vcMat(0.6));
+  else if (!skinId) add(headGroup, hairGeometry(), hair);
   add(headGroup, glassesGeometry(), dark);
-  add(headGroup, skinId === 'baby' ? babyTeacherFaceGeometry() : skinId === 'fish' ? fishTeacherFaceGeometry() : faceGeometry(), vcMat(0.45)).castShadow = false;
-  // 鼻子：朝向标记，不能删（fish 款鱼唇前突强化，位置/朝向不变）
-  add(headGroup, skinId === 'fish' ? ellipsoid(0.045, 0.03, 0.055, 0, HEAD_C - 0.03, -0.205, 10, 8) : ellipsoid(0.036, 0.046, 0.05, 0, HEAD_C - 0.03, -0.2, 10, 8), skin);
+  const faceGeo = isBaby ? babyFaceGeometry() : isDoubao ? doubaoFaceGeometry() : isFish ? fishFaceGeometry() : faceGeometry();
+  add(headGroup, skinId ? toTeacherHead(faceGeo) : faceGeo, vcMat(0.45)).castShadow = false;
+  // 鼻子：朝向标记，不能删（皮肤款的鼻吻 / 小鼻头已烘在脸里，这里再补一颗保证背身可读）
+  add(headGroup, ellipsoid(0.036, 0.046, 0.05, 0, HEAD_C - 0.03, -0.2, 10, 8), skin);
 
   // ── 手臂（肩 → 肘 → 手） ──
   const armParts: Array<{
@@ -312,20 +291,26 @@ export function createTeacherFigure(skinArg: TeacherSkin = 'classic'): TeacherFi
     cur: { upperX: number; upperZ: number; foreX: number };
   }> = [];
   let chalkMesh: THREE.Mesh | null = null;
+  // 奶娃：短臂前弯 —— 肩收窄贴住梨形身、手臂缩到 62%、前臂前弯 0.45rad
+  const shoulderX = isBaby ? 0.22 : SHOULDER_X;
+  const upperLen = isBaby ? UPPER * 0.62 : UPPER;
+  const foreLen = isBaby ? FORE * 0.62 : FORE;
+  const restFore = isBaby ? 0.45 : 0.12;
   for (const sx of [1, -1]) {
     const upper = new THREE.Group();
-    upper.position.set(sx * SHOULDER_X, SHOULDER_Y, 0);
+    upper.position.set(sx * shoulderX, SHOULDER_Y, 0);
     body.add(upper);
-    add(upper, new THREE.SphereGeometry(0.09, 12, 10), suit);
-    add(upper, limbGeometrySized(UPPER, 0.078, 0.064), suit);
+    // 大肥鱼泡泡袖：肩球放大
+    add(upper, new THREE.SphereGeometry(isFish ? 0.125 : 0.09, 12, 10), suit);
+    add(upper, limbGeometrySized(upperLen, 0.078, 0.064), suit);
     const fore = new THREE.Group();
-    fore.position.set(0, -UPPER, 0);
+    fore.position.set(0, -upperLen, 0);
     upper.add(fore);
     // 前臂近端要比上臂远端细一截：关节处上段的球帽要包住下段，否则两个球帽会 Z-fighting
-    add(fore, limbGeometrySized(FORE, 0.056, 0.048), suit);
-    // 衬衫袖口
-    add(fore, new THREE.CylinderGeometry(0.056, 0.056, 0.034, 10), shirt, 0, -FORE + 0.022, 0);
-    add(fore, new THREE.SphereGeometry(0.062, 12, 10), skin, 0, -FORE - 0.03, 0);
+    add(fore, limbGeometrySized(foreLen, 0.056, 0.048), suit);
+    // 袖口：奶娃没有袖子（用肤色），其余是白衬衫 / 白荷叶边；奶娃的手是橄榄灰爪
+    add(fore, new THREE.CylinderGeometry(0.056, 0.056, 0.034, 10), isBaby ? skin : shirt, 0, -foreLen + 0.022, 0);
+    add(fore, new THREE.SphereGeometry(0.062, 12, 10), isBaby ? mat(BABY_COLORS.limb, 0.8) : skin, 0, -foreLen - 0.03, 0);
     let chalk: THREE.Mesh | null = null;
     if (sx === 1) {
       chalk = add(
@@ -333,27 +318,38 @@ export function createTeacherFigure(skinArg: TeacherSkin = 'classic'): TeacherFi
         new THREE.CylinderGeometry(0.015, 0.015, 0.055, 8).rotateX(Math.PI / 2),
         mat(CHALK, 0.95),
         0,
-        -FORE - 0.035,
+        -foreLen - 0.035,
         -0.05,
       );
       chalk.visible = false;
       chalkMesh = chalk;
     }
-    armParts.push({ upper, fore, chalk, cur: { upperX: 0, upperZ: 0, foreX: 0.12 } });
+    armParts.push({ upper, fore, chalk, cur: { upperX: 0, upperZ: 0, foreX: restFore } });
   }
 
   // ── 腿（髋 → 膝 → 鞋） ──
   const legParts: Array<{ thigh: THREE.Group; knee: THREE.Group }> = [];
+  // 奶娃：粗腿（半径 ×1.5）、髋放宽（两腿外沿仍在梨身最宽处以内）
+  const hipX = isBaby ? 0.17 : HIP_X;
+  const legK = isBaby ? 1.5 : 1;
   for (const sx of [1, -1]) {
     const thigh = new THREE.Group();
-    thigh.position.set(sx * HIP_X, HIP_Y, 0);
+    thigh.position.set(sx * hipX, HIP_Y, 0);
     body.add(thigh);
-    add(thigh, limbGeometrySized(THIGH, 0.1, 0.08), trousers);
+    add(thigh, limbGeometrySized(THIGH, 0.1 * legK, 0.08 * legK), trousers);
     const knee = new THREE.Group();
     knee.position.set(0, -THIGH, 0);
     thigh.add(knee);
-    add(knee, limbGeometrySized(SHIN, 0.07, 0.058), trousers);
-    add(knee, shoeGeometry(0.135, 0.31, 0.115, ANKLE_Y, SHOE_UPPER, SHOE_SOLE), vcMat(0.5), 0, -SHIN, 0);
+    add(knee, limbGeometrySized(SHIN, 0.07 * legK, 0.058 * legK), trousers);
+    if (isBaby) {
+      // 橄榄灰三趾脚（学生脚放大 1.35 倍，底面补到脚踝高度）
+      add(knee, babyFeetGeometry().scale(1.35, 1.35, 1.35).translate(0, -0.025, 0), vcMat(0.7), 0, -SHIN, 0);
+    } else if (isFish) {
+      // 深蓝玛丽珍 + 金搭扣
+      add(knee, fishShoesGeometry().scale(1.35, 1.35, 1.35).translate(0, -0.025, 0), vcMat(0.5), 0, -SHIN, 0);
+    } else {
+      add(knee, shoeGeometry(0.135, 0.31, 0.115, ANKLE_Y, SHOE_UPPER, SHOE_SOLE), vcMat(0.5), 0, -SHIN, 0);
+    }
     legParts.push({ thigh, knee });
   }
 
@@ -414,7 +410,7 @@ export function createTeacherFigure(skinArg: TeacherSkin = 'classic'): TeacherFi
         // 走路：与同侧腿反相摆臂；写板书：右臂抬向黑板并小幅划动
         const swingX = -amp * 0.4 * Math.sin(p);
         const swingZ = sgn * 0.04;
-        const swingFore = 0.12 + amp * 0.35;
+        const swingFore = restFore + amp * 0.35;
         const writeX = 1.3 + 0.06 * Math.sin(time * 6.5);
         const writeZ = 0.22;
         const writeFore = 0.75 + 0.12 * Math.sin(time * 9.1);

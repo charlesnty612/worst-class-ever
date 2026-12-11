@@ -5,7 +5,7 @@ import { TEAM_CONFIG } from '../src/core/headless';
 import { DOUBAO_TEACHER_SKILL, type SkinId } from '../src/data/characters';
 import { createTeacherFigure, type TeacherSkin } from '../src/renderer/teacherFigure';
 import { createStudentParts, updateStudentParts, type StudentView } from '../src/renderer/characters';
-import { SPECIES_LOOKS, TEAM_APRON_COLOR } from '../src/renderer/studentLooks';
+import { PRANKSTER_TOP, SPECIES_LOOKS, TEAM_ARMBAND_COLOR } from '../src/renderer/studentLooks';
 
 function teacherEngine(skin?: SkinId, over = {}) {
   return new GameEngine({ playerRole: 'teacher', seed: 1, teammateAI: false, teacherSkin: skin, ...over });
@@ -167,19 +167,22 @@ describe('批3 穿层隔离（引擎→渲染一致性）', () => {
     const scene = new THREE.Scene();
     const parts = createStudentParts(scene, 8);
     updateStudentParts(parts, [studentView({ species: 'baby' })], true, 8, 0);
-    expect(parts.counts.babyFace + parts.counts.babyHair + parts.counts.belly + parts.counts.apron).toBe(0);
+    expect(parts.counts.speciesHead + parts.counts.babyFace + parts.counts.babyBody + parts.counts.armband).toBe(0);
     expect(parts.counts.doubaoBob + parts.counts.fishHair + parts.counts.fishTail).toBe(0);
   });
 
-  it('学生模式 stu_p0 物种帧：baby/fish 队服垂片为白边色，doubao 红围巾仍在', () => {
-    expect(TEAM_APRON_COLOR).toBe(0xf2f2ee);
-    expect(SPECIES_LOOKS.baby.apronColor).toBe(0xf2f2ee);
-    const baby = studentPartsOf('baby');
-    expect(baby.counts.apron).toBe(1);
-    expect(instHex(baby.apron, 0)).toBe(0xf2f2ee);
+  it('学生模式 stu_p0 皮肤帧：三款都穿自己的衣服 + 戴蓝袖章（队友信号），豆包红围巾仍在', () => {
+    expect(TEAM_ARMBAND_COLOR).toBe(PRANKSTER_TOP);
+    for (const skin of ['baby', 'doubao', 'fish'] as const) {
+      const parts = studentPartsOf(skin);
+      expect(parts.counts.armband).toBe(2);
+      expect(instHex(parts.armband, 0)).toBe(PRANKSTER_TOP);
+      // 上臂实例色 = 皮肤自己的上衣色，不再是蓝校服
+      expect(instHex(parts.arms, 0)).toBe(SPECIES_LOOKS[skin].top);
+    }
     const doubao = studentPartsOf('doubao');
-    expect(doubao.counts.scarf).toBe(1);
-    expect(instHex(doubao.scarf, 0)).toBe(0xc0392b);
+    expect(doubao.counts.doubaoScarf).toBe(1);
+    expect(instHex(doubao.doubaoScarf, 0)).toBe(0xc0392b);
   });
 
   it('HUD 面一致性（引擎侧）：老师模式 skinAbility 恒不可用，学生奶娃也不误报哄人', () => {
