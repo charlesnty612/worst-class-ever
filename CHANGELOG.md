@@ -27,6 +27,11 @@
 - **相邻缺陷未修**：路径未走完时人被引擎瞬移，AI 会从新位置直线走向旧路点（路径跟随不校验可走性），可能斜穿课桌。240 局探针里 10 次卡住全是「路径已走完」签名，未观察到这一种；修它会改动更多对局行为，本次只记录。
 - 探针已删（`tests/_tmp_stuck_probe.test.ts` / `_tmp_stuck_geo.test.ts` / `_tmp_stuck_dbg.test.ts` / `_tmp_postfix_balance.test.ts` / `_tmp_postfix_doubao.test.ts`），缺陷本身可由 `tests/stuckPathRecovery.test.ts` 复现；120 局计数需重写探针才能复跑。
 
+### 部署（2026-12-11）
+- 推送：`master` `d0bb09d..ec2f87d`（`ac705d8` 单 renderer + 文档回填、`f43beb8` stuck 修复、`ec2f87d` 平衡复测留痕）；推送后 `origin/master` = `ec2f87d`，工作区干净。
+- 原地更新同一站点 `node_id=472093057282578`（https://igglh051yfk8s.space.mcode.cn）：首页由 D57 的 `assets/index-C0bCY636.js` 换成 `assets/index-Darw_KaQ.js`（982,505 字节，HTTP 200，与本地 `dist` 逐字节一致）+ `assets/index-Bpd6Y5VA.css`（24,975 字节）；旧 D57 资源 404。
+- `source_path` 直接用仓库根：另一会话工作树删除后归档体积约 6 MB（不含 `node_modules`），不再需要 `git archive` 暂存副本这一步。
+
 ## 未发布 — 菜单预览改单 renderer + 设计文档按实现回填 + 删除另一会话工作树（D57 修补，2026-12-11）
 
 ### 变更
@@ -55,8 +60,8 @@
 - **奶娃老师没有代价项**：`BABY_TEACHER_SKILL` 冲速 4.35 > 经典 4.2、冲刺耗体 10.5/s < 经典 12/s、粉笔冷却 0.6s = 经典 `CHALK.cooldownSec` 0.6s。与文档「代价统一落在所有者自身的一项变差上，避免纯增益」冲突（两轮调参把粉笔冷却 0.9→0.75→0.6 调到了与经典持平）。2026-12-11 裁决：不补（理由与数据见本文顶部新段与设计文档 2.8 T1 行尾）。
 - **菜单首屏阻塞仍未实测**：本轮只把上下文数量从 6 降到 1，没有在低配机 / 移动端实测首屏耗时。
 
-### 部署（未做）
-- 本轮**未部署**：线上仍是 D57 修复版 `assets/index-C0bCY636.js`。本地已构建通过（`dist/assets/index-D_242lmQ.js`，982.42 kB / gzip 270.83 kB），是否发布待用户明确授权。
+### 部署（本轮未单独发布，已随顶部新段一并上线）
+- 本轮改动未单独部署；已随本文顶部「陈旧路径」修复段一并原地更新上线（2026-12-11，线上现为 `assets/index-Darw_KaQ.js`）。
 
 ## 未发布 — 双阵营三款选角 + 特有能力 + 抽象物种建模 + 随机昵称（D57，2026-12-11）
 
