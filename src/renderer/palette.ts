@@ -46,3 +46,22 @@ export const PAL = {
   paperShade: 0xe4dfd2,
   notebook: 0x3f76b5,
 } as const;
+
+/**
+ * 教室家具的明度分层（2026-12-12 第二轮美术）：地板最浅、课桌居中、椅子最深。
+ * 上一轮地板 / 课桌 / 椅子全是同一种橙棕木色，二十多张桌椅铺开后是一片棕色，没有层次。
+ * 这三个值是分层的事实源（tests/art_refactor2.test.ts 按相对亮度断言顺序）。
+ */
+export const FURNITURE = {
+  floor: '#ccb086',
+  deskTop: '#c8a06c',
+  chair: '#6b4a32',
+} as const;
+
+/**
+ * 太阳方向（纯视觉，2026-12-12 第二轮）：光线每下降 1m 向 -x 走 dx 米、向 +z 走 dz 米。
+ * dz 必须是 0：一旦有 z 分量，±z 两个朝向的立面就成了「掠射受光」（n·L 约 0.03），
+ * 阴影贴图在这种面上必然出横条纹（办公桌正面、教室后墙、课桌前挡板都中招）。
+ * 渲染器（DirectionalLight 的位置 / 目标）、光斑、光柱、浮尘都读这一份。
+ */
+export const SUN_DIR = { dx: 10 / 12, dz: 0 } as const;

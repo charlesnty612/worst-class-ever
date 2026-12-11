@@ -73,7 +73,7 @@ describe('抛射物模型（美术重构）', () => {
       const m = kit.materials[t] as THREE.MeshStandardMaterial;
       expect(m).toBeInstanceOf(THREE.MeshStandardMaterial);
       expect(m.vertexColors).toBe(true);
-      // 没有环境贴图，金属度高了会发黑
+      // 场景环境贴图强度只有 0.32（SceneRenderer），金属度再高在背光面会发黑；道具统一压在 0.25 以内
       expect(m.metalness).toBeLessThanOrEqual(0.25);
     }
     expect((kit.materials.paper_plane as THREE.MeshStandardMaterial).side).toBe(THREE.DoubleSide);

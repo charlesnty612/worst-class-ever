@@ -1,5 +1,43 @@
 # CHANGELOG
 
+## 未发布 — 第二轮美术：吊顶白斑 / 家具明度分层 / 办公室中景 / 环境高光与动态（2026-12-12）
+
+### 背景
+- 用户问「当前的视觉你自己是否满意？」，我的结论是「干净、整齐、合格，不是好看」，并按严重度列出五项：① 天花板过曝白斑；② 地板 / 课桌 / 椅子色相与明度糊成一片；③ 办公室缺中景与后墙、衣帽钩外套像毛巾；④ 材质没有高光；⑤ 画面没有环境动态。
+- 用户回「干吧，加油，你是最棒的」= 授权按该顺序执行。**未授权提交 / 推送 / 部署**。
+
+### 裁决
+- 仍然只改视觉（D62 硬约束不变）：碰撞盒 / 导航网格 / 视线判定几何与引擎数值一行不动，`data/maps.ts` 未改，不按 D37 重跑标定。
+- 吊顶用不受光材质 + 灯盘光晕，而不是挪动补光灯 —— 补光还要照墙和桌椅（D64）。
+- 太阳 z 分量归零是根因修法，不改阴影偏移 / 分辨率（会带来 peter-panning 或性能代价，D65）。
+- 窗帘摆动与浮尘在 CPU 上逐顶点 / 逐粒子更新，不进着色器（D66）。
+- 环境贴图用 three 自带 `RoomEnvironment`，强度 0.32、半球光降到 0.75，移动端不单独关闭（D67）。
+
+### 变更
+- `src/renderer/palette.ts`：新增 `FURNITURE = { floor: '#ccb086', deskTop: '#c8a06c', chair: '#6b4a32' }`（家具明度分层的事实源）与 `SUN_DIR = { dx: 10 / 12, dz: 0 }`（太阳方向，渲染器 / 光斑 / 光柱 / 浮尘共用一份）。
+- `src/renderer/textures.ts`：地板改浅枫木（底色取 `FURNITURE.floor`，木纹 / 木节 / 板缝同步加深）；新增 `lampGlowTexture()`、`dustTexture()`、`rugTexture()`、`pennantTexture(text)`。
+- `src/renderer/staticGeo.ts`：`curtainPanel()` 新增竖向分段参数 `rows`（默认 1）；新增 `withSway(geo, topY, height)`（逐顶点摆动权重：杆处 0、下摆 1）与 `clockParts(x, y, z, dir)`（表壳 / 表盘 / 12 刻度 / 时针 / 分针，已上色）。
+- `src/renderer/ambient.ts`（新增）：`CurtainSway`（CPU 逐顶点位移，只朝 -x 推，0.65 ± 0.35 偏置 + 阵风包络；几何缺 `sway` 属性直接抛错）、`DustMotes`（`THREE.Points` 加色混合，亮度写进顶点色，`frustumCulled = false`，负时间取模保护）。
+- `src/renderer/ClassroomBuilder.ts`：吊顶改不受光材质并导出 `ceilingMaterial(tex)`；灯盘加天花板光晕（`lampGlow` 批次，2.7 × 1.3，加色 0.5）；窗帘 `rows = 6` + `withSway`；挂钟改用 `clockParts(..., 1)`；每扇窗 26 粒浮尘；`CurtainSway` 幅度 0.02；`update` 驱动窗帘与浮尘、`dispose` 释放浮尘；`SUN_DX / SUN_DZ` 改读 `SUN_DIR`。
+- `src/renderer/DeskInstancer.ts`：桌面贴图取 `FURNITURE.deskTop`；椅子改深胡桃木（`woodTexture(FURNITURE.chair, '#3f2a1a')`）；前挡板后移 4mm（不再与桌腿正面共面）。
+- `src/renderer/OfficeBuilder.ts`：导出 `RUG = { w: 2.3, d: 1.63, h: 0.012 }` 与 `coatParts(...)`（16 部件：收腰衣身、斜肩、袖、袖口、翻领、口袋盖、后领、门襟、3 颗纽扣，凸出墙面 ≤ 0.11m）；新增地毯（深蓝灰 + 米色回纹）；窗帘 `rows = 6` + `withSway`（幅度 0.016）；光柱不透明度 0.4 → 0.24；衣帽钩横条 1.0m、钩距 ±0.3、两件外套（藏青 `0x34465a` / 驼色 `0xa67c52`）；后墙新增挂钟（`clockParts(deskCX, 2.64, OFFICE.maxZ - 0.04, -1)`）与流动红旗（`alphaTest: 0.5`、`DoubleSide`）+ 金色挂杆；背板改为只做两柜体之间（不再与柜体正面共面）；`update(doors, state?, timeSec?)`；办公室窗 30 粒浮尘。
+- `src/renderer/SceneRenderer.ts`：`RoomEnvironment` + `PMREMGenerator`（`environmentIntensity = 0.32`，envTarget 与 pmrem / envScene 登记进 `disposables`）；半球光 1.0 → 0.75；太阳由 `SUN_DIR` 推出（目标 `(5, 0, 5.5)`、位置 `(15, 12, 5.5)`，z 分量归零）；`office.update(..., view.time)`。
+- `src/renderer/skinPreview.ts`：菜单皮肤预览复用同一套环境贴图（PMREM 只生成一次）。
+- `tests/art_refactor.test.ts`：更新一条过时注释（现在有环境贴图，`metalness ≤ 0.25` 的断言不变）。
+
+### 验证
+- `npx tsc --noEmit` 干净；全量回归 **338/338**（31 个测试文件；上一批 321/321、30 文件，本批 +1 文件 +17 用例）。
+- 新增 `tests/art_refactor2.test.ts`（17 条）：家具相对亮度分层（地板 > 课桌 > 椅子；地板 / 课桌 ≥ 1.12、课桌 / 椅子 ≥ 2.5，现值约 0.456 / 0.385 / 0.083）；窗帘顶点数 `(褶数 × 6 + 1) × (rows + 1)`、`withSway` 权重、两时刻下摆位移（> 1mm、只朝 -x、≤ 幅度 × 1.16、杆处不动、两帧形状不同）、缺 `sway` 抛错；浮尘粒子数、任意时刻都在光柱棱柱内且铺满光柱、时间推进后全部移动、负时间无 NaN；外套部件数 ≥ 12 / 三种颜色 / 凸出 0~0.2m / 左右对称；挂钟 16 部件全部朝 `dir` 一侧、12 刻度成环；吊顶不受光；`SUN_DIR.dz === 0`；地毯厚度 ≤ 2cm。
+- 突变验证 11 项全部变红，逐字节还原后 17/17 复绿（5 个源文件 sha1 与突变前一致）：窗帘位移去掉、浮尘不随时间推进、外套少两只袖子、太阳 z 分量改回 -0.5/12、吊顶改回受光材质、椅子改回 `#b98a58`、地毯厚度改 5cm、`withSway` 权重恒 0、`curtainPanel` 忽略 `rows`、挂钟表盘不朝 `dir` 偏、浮尘跑到窗框外侧。
+- 截图验证（临时 `_sceneviewer.html` + 仓库外脚本，16 个机位，用完即删）：天花板白斑消失、灯盘光晕成立、地板 / 课桌 / 椅子三层明度拉开、办公室桌正面与教室后墙条纹消失、外套成形、后墙挂钟 / 红旗 / 地毯到位、浮尘可见；`curtainA`（t = 12.5）与 `curtainB`（t = 13.3）两帧在三处窗帘区域分别有 294 / 43 / 48 个像素变化，静态区域（窗上方墙面、奖状）0 像素变化。
+- 复看中发现并修掉的既有渲染瑕疵：① 太阳 z 分量使 ±z 立面掠射受光、阴影贴图出横条纹（办公桌正面、教室后墙、课桌前挡板）→ `SUN_DIR.dz = 0`；② 课桌前挡板与桌腿正面共面 → 前挡板后移 4mm；③ 办公桌整幅背板与柜体正面共面 → 只做两柜体之间。地板第一版取 `#d8c4a2`，远景被洗成近白，加深为 `#ccb086`。
+- `npx vite build` 通过：`dist/assets/index-DfoV8zwG.js` 1,045,765 字节（上一批 `index-Cqcklu2n.js` 1,032,652）、`dist/assets/index-GZ1YSRD1.css` 25,223 字节（未变）。
+
+### 已知偏差 / 未做
+- 截图验证用的是 swiftshader 软件渲染静帧：运动中的画面、手机真机、带 HUD 的画面、真实帧率都没测；本批新增的环境贴图（PMREM）与办公室点光源的负载未实测。
+- 构建器（`buildClassroom` / `buildOffice`）要画布纹理，node 里跑不了，所以「窗帘 rows = 6 / withSway / 摆幅」这类接线只由截图与几何断言间接覆盖，没有端到端单测。
+- 未提交、未推送、未部署：等用户确认。部署口径见 `部署与原地更新.md`（只做原地更新，网址不变）。
+
 ## 未发布 — 场景与道具美术重构（教室 / 走廊 / 办公室 / 课桌椅 / 抛射物，2026-12-11）
 
 ### 背景

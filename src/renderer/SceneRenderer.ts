@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CCTV } from '../data/teachers';
 import { buildClassroom, type ClassroomView } from './ClassroomBuilder';
+import { SUN_DIR } from './palette';
 import { buildOffice, type OfficeView } from './OfficeBuilder';
 import { buildDesks } from './DeskInstancer';
 import type {
@@ -141,6 +143,20 @@ export class SceneRenderer {
     this.renderer.toneMappingExposure = 1.0;
     this.scene.background = new THREE.Color(0x9cc4e4);
 
+    // 程序化环境贴图（2026-12-12 第二轮）：之前没有任何环境贴图，所有受光材质都是哑光塑料感。
+    // 用 three 自带的 RoomEnvironment 烘一张 PMREM，给材质一点高光与柔和反射；强度压低、半球光相应减弱。
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(envScene, 0.04);
+    this.scene.environment = envTarget.texture;
+    this.scene.environmentIntensity = 0.32;
+    this.disposables.push(envTarget, {
+      dispose: () => {
+        pmrem.dispose();
+        envScene.dispose();
+      },
+    });
+
     // near = 0.06：贴墙/趴桌时避免近裁剪面穿入模型
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.06, 60);
     this.camera.rotation.order = 'YXZ';
@@ -154,11 +170,13 @@ export class SceneRenderer {
     this.disposables.push(this.cctvTarget, cctvQuadGeo, this.cctvBlitMaterial);
 
     // 天空 / 地面半球光：室内漫反射的底色。
-    this.scene.add(new THREE.HemisphereLight(0xfff6e8, 0x9a8f80, 1.0));
+    this.scene.add(new THREE.HemisphereLight(0xfff6e8, 0x9a8f80, 0.75));
     // 太阳从外墙窗户方向斜射进来：桌椅和人会在地板上投下软阴影。
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.5);
-    sun.position.set(15, 12, 5.5);
-    sun.target.position.set(5, 0, 6);
+    // 方向取自 palette.ts 的 SUN_DIR（dz = 0：±z 立面不受直射光，否则阴影贴图在掠射面上出条纹）
+    const sunTarget = new THREE.Vector3(5, 0, 5.5);
+    sun.position.set(sunTarget.x + SUN_DIR.dx * 12, 12, sunTarget.z + SUN_DIR.dz * 12);
+    sun.target.position.copy(sunTarget);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.left = -9;
@@ -384,7 +402,7 @@ export class SceneRenderer {
     updateStudentParts(this.ghostParts, this.ghostStudents, view.disguisePranksters, GHOST_POOL, view.time);
 
     this.classroom.update(view.time);
-    this.office.update(view.doors, { pliersTaken: view.pliersTaken, lunchEaten: view.lunchEaten });
+    this.office.update(view.doors, { pliersTaken: view.pliersTaken, lunchEaten: view.lunchEaten }, view.time);
 
     // 第一人称手持道具（学生模式）：抬手偷吃 → 手里是这次要吃的零食；低头 → 桌底玩的手机
     let me: StudentView | null = null;

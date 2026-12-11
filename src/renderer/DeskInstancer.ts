@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { DESK, HEIGHTS } from '../data/maps';
 import type { DeskDef } from '../types/game';
 import { merge, tinted } from './figureGeometry';
+import { FURNITURE } from './palette';
 import { bookCoverTexture, bookPagesTexture, contactShadowTexture, woodTexture } from './textures';
 
 /** 书堆每本的厚度与本数：总高必须等于碰撞盒高度（bookPileTop - topY）。 */
@@ -111,10 +112,13 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): () =>
   const panelH = DESK.underY - DESK.panelMinY;
   const withBooks = desks.filter((d) => d.hasBookPile);
 
-  const topTex = own(woodTexture('#c8a06c', '#96703f', 1, 1));
+  const topTex = own(woodTexture(FURNITURE.deskTop, '#96703f', 1, 1));
   const deskWood = own(new THREE.MeshStandardMaterial({ color: 0xe0d8cc, map: topTex, roughness: 0.62 }));
   const panelWood = own(new THREE.MeshStandardMaterial({ color: 0xc79a63, roughness: 0.6 }));
-  const chairWood = own(new THREE.MeshStandardMaterial({ color: 0xb98a58, roughness: 0.62 }));
+  // 椅子改成深胡桃木（2026-12-12 第二轮）：地板浅、课桌中、椅子深，三层明度拉开
+  const chairWood = own(
+    new THREE.MeshStandardMaterial({ color: 0xffffff, map: own(woodTexture(FURNITURE.chair, '#3f2a1a', 1, 1)), roughness: 0.6 }),
+  );
   const metal = own(new THREE.MeshStandardMaterial({ color: 0x6b7480, roughness: 0.45, metalness: 0.25 }));
   const dark = own(new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5 }));
   const bookMat = own(new THREE.MeshStandardMaterial({ color: 0xffffff, map: own(bookCoverTexture()), roughness: 0.78 }));
@@ -178,7 +182,8 @@ export function buildDesks(scene: THREE.Scene, desks: readonly DeskDef[]): () =>
     pos.set(cx, DESK.underY + topH / 2, cz);
     put(tops);
 
-    pos.set(cx, DESK.panelMinY + panelH / 2, d.minZ + DESK.panelThickness / 2);
+    // 前挡板比桌腿正面靠后 4mm：两者正面原本共面（都在 minZ），桌腿会被前挡板「咬」出横条纹
+    pos.set(cx, DESK.panelMinY + panelH / 2, d.minZ + DESK.panelThickness / 2 + 0.004);
     put(panels);
 
     // 抽屉面板：朝学生一侧（+z），贴在桌面下方，纯装饰

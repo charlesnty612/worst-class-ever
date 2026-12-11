@@ -10,17 +10,21 @@ import {
   PLIERS_SPOT,
   ROOM,
 } from '../data/maps';
+import { CurtainSway, DustMotes } from './ambient';
 import { ellipsoid, merge, tinted } from './figureGeometry';
-import { PAL } from './palette';
-import { Batch, box, curtainPanel, cyl, cylZ, rbox } from './staticGeo';
+import { PAL, SUN_DIR } from './palette';
+import { Batch, box, clockParts, curtainPanel, cyl, cylX, cylZ, rbox, withSway } from './staticGeo';
 import { pliersGeometry } from './propGeometry';
 import {
   calendarTexture,
   curtainTexture,
+  dustTexture,
   laptopScreenTexture,
   lightShaftTexture,
   paperTexture,
+  pennantTexture,
   posterTexture,
+  rugTexture,
   signTexture,
   sunPatchTexture,
   terrazzoTexture,
@@ -33,15 +37,20 @@ export interface OfficeView {
   /**
    * 每帧把门扇转到当前开合角度；
    * state.pliersTaken = 钳子已被拿走（文件柜上的模型隐藏）；
-   * state.lunchEaten = 午饭已被偷吃（饭盒里的饭菜清空，只剩空盒）。
+   * state.lunchEaten = 午饭已被偷吃（饭盒里的饭菜清空，只剩空盒）；
+   * timeSec = 引擎时间（秒），驱动窗帘轻摆与光柱浮尘；不传就保持静止。
    */
-  update(doors: readonly DoorEntity[], state?: { pliersTaken?: boolean; lunchEaten?: boolean }): void;
+  update(
+    doors: readonly DoorEntity[],
+    state?: { pliersTaken?: boolean; lunchEaten?: boolean },
+    timeSec?: number,
+  ): void;
   dispose(): void;
 }
 
-/** 太阳方向（与 SceneRenderer / ClassroomBuilder 一致）：光从 +x 上方斜射进来。 */
-const SUN_DX = 10 / 12;
-const SUN_DZ = -0.5 / 12;
+/** 太阳方向：光从 +x 上方斜射进来，z 分量为 0（原因见 palette.ts 的 SUN_DIR）。 */
+const SUN_DX = SUN_DIR.dx;
+const SUN_DZ = SUN_DIR.dz;
 const WIN = { z: 14.35, w: 1.1, y0: 1.05, h: 1.25 };
 
 /** 确定性伪随机：书架上的书每次摆得一样。 */
@@ -54,6 +63,93 @@ function seeded(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** 地毯尺寸（纯平面装饰，厚 1.2cm，不参与碰撞）。导出出来是为了让测试钉住「厚度 ≤ 2cm」。 */
+export const RUG = { w: 2.3, d: 1.63, h: 0.012 } as const;
+
+/**
+ * 挂在衣帽钩上的外套（纯装饰）：收腰衣身 + 斜肩 + 两只垂下的袖子 + 翻领 + 门襟纽扣 + 口袋盖。
+ * 全部建在世界坐标里、贴在墙的 -z 一侧；凸出墙面 ≤ 0.11m（D62 贴墙件上限 0.2m）。
+ * 上一版是两片圆角板（看着像毛巾），这一版按外套的轮廓拆件。
+ * @param x 领口中心 x
+ * @param topY 领口高度
+ * @param wallZ 墙面 z（外套朝 -z 挂）
+ * @param len 衣长
+ */
+export function coatParts(
+  x: number,
+  topY: number,
+  wallZ: number,
+  len: number,
+  body: number,
+  trim: number,
+): THREE.BufferGeometry[] {
+  const parts: THREE.BufferGeometry[] = [];
+  const zc = wallZ - 0.05;
+  const torso = new RoundedBoxGeometry(0.36, len, 0.07, 3, 0.03);
+  const tp = torso.attributes.position;
+  for (let i = 0; i < tp.count; i++) {
+    // 上宽下窄：领口 1.0 → 下摆 0.86
+    const t = 0.5 - tp.getY(i) / len;
+    tp.setX(i, tp.getX(i) * (1 - 0.14 * t));
+  }
+  parts.push(tinted(torso.translate(x, topY - len / 2, zc), body));
+  for (const s of [-1, 1]) {
+    // 斜肩：外侧向下斜
+    parts.push(
+      tinted(
+        new RoundedBoxGeometry(0.15, 0.07, 0.074, 2, 0.03)
+          .rotateZ(s * -0.38)
+          .translate(x + s * 0.145, topY - 0.04, zc),
+        body,
+      ),
+    );
+    // 袖子：从肩头垂下，略向外撇；压扁成贴墙的扁筒
+    parts.push(
+      tinted(
+        new THREE.CylinderGeometry(0.055, 0.046, len * 0.72, 12)
+          .scale(1, 1, 0.62)
+          .translate(0, -len * 0.36, 0)
+          .rotateZ(s * 0.06)
+          .translate(x + s * 0.19, topY - 0.06, zc - 0.004),
+        body,
+      ),
+    );
+    parts.push(
+      tinted(
+        new THREE.CylinderGeometry(0.049, 0.049, 0.034, 12)
+          .scale(1, 1, 0.66)
+          .translate(0, -len * 0.72, 0)
+          .rotateZ(s * 0.06)
+          .translate(x + s * 0.19, topY - 0.06, zc - 0.004),
+        trim,
+      ),
+    );
+    // 翻领：上窄下宽的 V 形
+    parts.push(
+      tinted(
+        new THREE.BoxGeometry(0.07, 0.22, 0.012)
+          .rotateZ(s * 0.3)
+          .translate(x + s * 0.048, topY - 0.13, zc - 0.041),
+        trim,
+      ),
+    );
+    parts.push(tinted(new THREE.BoxGeometry(0.1, 0.032, 0.01).translate(x + s * 0.1, topY - len * 0.7, zc - 0.04), trim));
+  }
+  parts.push(tinted(new RoundedBoxGeometry(0.18, 0.055, 0.078, 2, 0.024).translate(x, topY + 0.004, zc + 0.002), trim));
+  parts.push(tinted(new THREE.BoxGeometry(0.028, len * 0.6, 0.01).translate(x, topY - len * 0.57, zc - 0.04), trim));
+  for (let i = 0; i < 3; i++) {
+    parts.push(
+      tinted(
+        new THREE.CylinderGeometry(0.011, 0.011, 0.01, 10)
+          .rotateX(Math.PI / 2)
+          .translate(x + 0.032, topY - 0.3 - i * 0.12, zc - 0.046),
+        0x2b2e33,
+      ),
+    );
+  }
+  return parts;
 }
 
 /**
@@ -125,8 +221,8 @@ export function buildOffice(scene: THREE.Scene): OfficeView {
       metal(box(0.12, 0.014, 0.02, px, y + 0.03, deskCZ + pedD / 2 + 0.022), PAL.alu);
     }
   }
-  // 背板：朝门一侧，挡住膝洞
-  paint(box(deskW - 0.1, 0.5, 0.02, deskCX, 0.46, OFFICE_DESK.minZ + 0.05), PAL.woodDeep);
+  // 背板：朝门一侧，挡住膝洞。只做两只柜体之间那一段：整幅背板会与柜体正面共面（z 相同），有闪烁风险
+  paint(box(deskW - 0.1 - 2 * pedW, 0.5, 0.02, deskCX, 0.46, OFFICE_DESK.minZ + 0.05), PAL.woodDeep);
 
   // ---------- 转椅：塞在膝洞里，椅背贴后墙 ----------
   const chairX = deskCX;
@@ -145,6 +241,15 @@ export function buildOffice(scene: THREE.Scene): OfficeView {
   for (const px of [chairX - 0.15, chairX + 0.15]) {
     paint(box(0.03, 0.2, 0.03, px, 0.56, chairZ + 0.21), PAL.rubber);
   }
+
+  // 地毯：纯平面装饰（厚 1.2cm，不参与碰撞），把办公桌从水磨石地面上托起来，补上房间的中景
+  const rug = new THREE.Mesh(
+    own(new THREE.BoxGeometry(RUG.w, RUG.h, RUG.d)),
+    own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, map: own(rugTexture()) })),
+  );
+  rug.position.set(deskCX, RUG.h / 2, OFFICE_DESK.minZ - 0.55 + RUG.d / 2);
+  rug.receiveShadow = true;
+  group.add(rug);
 
   // ---------- 桌面杂物 ----------
   const TRAY_Y = OFFICE_DESK.topY;
@@ -353,7 +458,11 @@ export function buildOffice(scene: THREE.Scene): OfficeView {
       batch.add(
         'curtain',
         curtainMat,
-        curtainPanel(0.3, 1.42, 0.05, 3, wx - 0.05, cy + 0.06, WIN.z + side * (WIN.w / 2 + 0.08), -1),
+        withSway(
+          curtainPanel(0.3, 1.42, 0.05, 3, wx - 0.05, cy + 0.06, WIN.z + side * (WIN.w / 2 + 0.08), -1, 6),
+          cy + 0.06 + 0.71,
+          1.42,
+        ),
       );
     }
   }
@@ -370,7 +479,8 @@ export function buildOffice(scene: THREE.Scene): OfficeView {
     new THREE.MeshBasicMaterial({
       map: own(lightShaftTexture()),
       transparent: true,
-      opacity: 0.4,
+      // 第二轮：办公室的窗小、镜头又常从门口斜着看，光柱片在墙上糊成一大片斜向涂抹，压到 0.24
+      opacity: 0.24,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -415,11 +525,28 @@ export function buildOffice(scene: THREE.Scene): OfficeView {
     batch.add('award', awardMat, new THREE.PlaneGeometry(0.42, 0.52).rotateY(Math.PI).translate(fx, 2.02, OFFICE.maxZ - 0.014));
     paint(box(0.46, 0.56, 0.01, fx, 2.02, OFFICE.maxZ - 0.006), PAL.woodDark);
   }
-  const hookX = OFFICE.minX + 0.75;
-  paint(box(0.6, 0.05, 0.02, hookX, 1.72, OFFICE.maxZ - 0.011), PAL.woodDeep);
-  for (const hx of [-0.2, 0, 0.2]) metal(cylZ(0.008, 0.05, 8, hookX + hx, 1.72, OFFICE.maxZ - 0.04), PAL.alu);
-  paint(rbox(0.42, 0.62, 0.07, 0.03, hookX - 0.2, 1.38, OFFICE.maxZ - 0.05), 0x4a5a6b);
-  paint(rbox(0.4, 0.5, 0.06, 0.03, hookX + 0.2, 1.44, OFFICE.maxZ - 0.045), 0x9a7350);
+  const hookX = OFFICE.minX + 0.78;
+  paint(box(1.0, 0.05, 0.02, hookX, 1.74, OFFICE.maxZ - 0.011), PAL.woodDeep);
+  for (const hx of [-0.3, 0, 0.3]) metal(cylZ(0.008, 0.05, 8, hookX + hx, 1.74, OFFICE.maxZ - 0.04), PAL.alu);
+  for (const g of coatParts(hookX - 0.3, 1.71, OFFICE.maxZ, 0.62, 0x34465a, 0x263545)) batch.add('paint', paintMat, g);
+  for (const g of coatParts(hookX + 0.3, 1.71, OFFICE.maxZ, 0.74, 0xa67c52, 0x7d5a3a)) batch.add('paint', paintMat, g);
+  // 挂钟：两张奖状正上方
+  for (const g of clockParts(deskCX, 2.64, OFFICE.maxZ - 0.04, -1)) batch.add('paint', paintMat, g);
+  // 流动红旗：后墙靠窗一侧（透明底，alphaTest 裁出旗形）
+  const pennantMat = own(
+    new THREE.MeshStandardMaterial({
+      map: own(pennantTexture()),
+      alphaTest: 0.5,
+      roughness: 0.85,
+      side: THREE.DoubleSide,
+    }),
+  );
+  batch.add(
+    'pennant',
+    pennantMat,
+    new THREE.PlaneGeometry(0.44, 0.66).rotateY(Math.PI).translate(1.65, 1.97, OFFICE.maxZ - 0.012),
+  );
+  metal(cylX(0.008, 0.5, 8, 1.65, 2.32, OFFICE.maxZ - 0.014), PAL.gold);
   // 左墙书架：一块 0.2m 深的层板 + 一排书 + 两只托架
   const shelfZ0 = 13.05;
   const shelfZ1 = 14.45;
@@ -496,10 +623,30 @@ export function buildOffice(scene: THREE.Scene): OfficeView {
   }
 
   batch.build(group, owned);
+
+  // 窗帘轻摆与光柱浮尘（办公室只有一扇窗，30 粒）
+  const curtainMesh = group.getObjectByName('curtain') as THREE.Mesh;
+  const sway = new CurtainSway(curtainMesh.geometry, 0.016);
+  const dust = new DustMotes(
+    [
+      {
+        x: OFFICE.maxX - 0.04,
+        z: WIN.z,
+        y0: WIN.y0,
+        height: WIN.h,
+        width: WIN.w,
+        count: 30,
+        sunDx: SUN_DX,
+        sunDz: SUN_DZ,
+      },
+    ],
+    own(dustTexture()),
+  );
+  group.add(dust.points);
   scene.add(group);
 
   return {
-    update(doors, state) {
+    update(doors, state, timeSec) {
       for (const d of doors) {
         const hinge = leaves.get(d.id);
         if (!hinge) continue;
@@ -508,8 +655,13 @@ export function buildOffice(scene: THREE.Scene): OfficeView {
       }
       pliers.visible = !(state?.pliersTaken ?? false);
       lunchFood.visible = !(state?.lunchEaten ?? false);
+      if (timeSec !== undefined) {
+        sway.update(timeSec);
+        dust.update(timeSec);
+      }
     },
     dispose() {
+      dust.dispose();
       for (const o of owned) o.dispose();
       scene.remove(group);
     },

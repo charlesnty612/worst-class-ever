@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FURNITURE } from './palette';
 
 /**
  * 程序化贴图：全部用 2D canvas 现画，不依赖任何外部图片资产。
@@ -53,28 +54,31 @@ function rnd(seed: number): () => number {
   };
 }
 
-/** 教室木地板：八条错缝木板 + 色差 + 长木纹 + 偶发木节 + 板缝。 */
+/**
+ * 教室木地板：八条错缝木板 + 色差 + 长木纹 + 偶发木节 + 板缝。
+ * 浅枫木色（2026-12-12 第二轮）：压低饱和度、提亮，把橙棕让给课桌、把深色让给椅子。
+ */
 export function woodFloorTexture(repeatX: number, repeatY: number): THREE.CanvasTexture {
   const [c, ctx] = canvas(1024, 1024);
   const r = rnd(7);
-  ctx.fillStyle = '#b98b5e';
+  ctx.fillStyle = FURNITURE.floor;
   ctx.fillRect(0, 0, 1024, 1024);
   const plankH = 128;
   for (let y = 0; y < 1024; y += plankH) {
     const offset = Math.floor(r() * 512);
     for (let x = -512; x < 1024; x += 512) {
-      const shade = 0.9 + r() * 0.18;
-      const warm = (r() - 0.5) * 12;
+      const shade = 0.94 + r() * 0.1;
+      const warm = (r() - 0.5) * 8;
       ctx.fillStyle =
         'rgb(' +
-        Math.round((190 + warm) * shade) +
+        Math.round((204 + warm) * shade) +
         ',' +
-        Math.round(144 * shade) +
+        Math.round(176 * shade) +
         ',' +
-        Math.round((98 - warm) * shade) +
+        Math.round((134 - warm) * shade) +
         ')';
       ctx.fillRect(x + offset, y, 510, plankH - 2);
-      ctx.strokeStyle = 'rgba(105, 72, 42, 0.16)';
+      ctx.strokeStyle = 'rgba(120, 90, 58, 0.18)';
       ctx.lineWidth = 1;
       for (let i = 0; i < 9; i++) {
         const gy = y + 8 + r() * (plankH - 18);
@@ -93,15 +97,15 @@ export function woodFloorTexture(repeatX: number, repeatY: number): THREE.Canvas
       if (r() < 0.35) {
         const kx = x + offset + 60 + r() * 380;
         const ky = y + 22 + r() * (plankH - 44);
-        ctx.fillStyle = 'rgba(96, 62, 34, 0.26)';
+        ctx.fillStyle = 'rgba(112, 80, 48, 0.24)';
         ctx.beginPath();
         ctx.ellipse(kx, ky, 9 + r() * 6, 5 + r() * 3, 0, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.fillStyle = 'rgba(60, 40, 22, 0.32)';
+      ctx.fillStyle = 'rgba(96, 70, 44, 0.32)';
       ctx.fillRect(x + offset + 508, y, 2, plankH);
     }
-    ctx.fillStyle = 'rgba(58, 38, 20, 0.45)';
+    ctx.fillStyle = 'rgba(92, 68, 42, 0.42)';
     ctx.fillRect(0, y + plankH - 2, 1024, 2);
   }
   return finish(c, repeatX, repeatY);
@@ -761,5 +765,100 @@ export function paperTexture(): THREE.CanvasTexture {
   ctx.fillRect(12, 8, 46, 5);
   ctx.fillStyle = 'rgba(70, 80, 100, 0.6)';
   for (let y = 24; y < 172; y += 11) ctx.fillRect(12, y, 70 + r() * 34, 3);
+  return clamp(c);
+}
+
+/** 灯盘在天花板上的光晕：中心亮、边缘淡出（加色贴花用，贴到长条形面上自然成椭圆）。 */
+export function lampGlowTexture(): THREE.CanvasTexture {
+  const [c, ctx] = canvas(128, 128);
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255, 250, 238, 1)');
+  g.addColorStop(0.3, 'rgba(255, 250, 238, 0.42)');
+  g.addColorStop(1, 'rgba(255, 250, 238, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return clamp(c);
+}
+
+/** 光柱里的浮尘：软边小亮点（Points 贴图）。 */
+export function dustTexture(): THREE.CanvasTexture {
+  const [c, ctx] = canvas(32, 32);
+  const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  g.addColorStop(0.4, 'rgba(255, 255, 255, 0.5)');
+  g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  return clamp(c);
+}
+
+/** 办公室地毯：深蓝灰底 + 织纹 + 米色回纹边 + 中央菱形。 */
+export function rugTexture(): THREE.CanvasTexture {
+  const [c, ctx] = canvas(512, 384);
+  const r = rnd(63);
+  ctx.fillStyle = '#3f5568';
+  ctx.fillRect(0, 0, 512, 384);
+  for (let i = 0; i < 9000; i++) {
+    const v = r() < 0.5 ? 255 : 0;
+    ctx.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',' + (0.02 + r() * 0.03).toFixed(3) + ')';
+    ctx.fillRect(r() * 512, r() * 384, 2, 1);
+  }
+  ctx.strokeStyle = '#2c3d4d';
+  ctx.lineWidth = 26;
+  ctx.strokeRect(13, 13, 486, 358);
+  ctx.strokeStyle = '#d9c9a3';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(34, 34, 444, 316);
+  ctx.strokeStyle = 'rgba(217, 201, 163, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(46, 46, 420, 292);
+  ctx.strokeStyle = 'rgba(217, 201, 163, 0.28)';
+  ctx.lineWidth = 3;
+  for (const s of [1, 0.62]) {
+    ctx.beginPath();
+    ctx.moveTo(256, 192 - 110 * s);
+    ctx.lineTo(256 + 170 * s, 192);
+    ctx.lineTo(256, 192 + 110 * s);
+    ctx.lineTo(256 - 170 * s, 192);
+    ctx.closePath();
+    ctx.stroke();
+  }
+  return clamp(c);
+}
+
+/** 流动红旗：红色三角旗 + 黄边 + 竖排黄字 + 下沿黄穗。透明底，交给 alphaTest 裁形。 */
+export function pennantTexture(text = '流动红旗'): THREE.CanvasTexture {
+  const [c, ctx] = canvas(256, 384);
+  ctx.clearRect(0, 0, 256, 384);
+  ctx.beginPath();
+  ctx.moveTo(16, 44);
+  ctx.lineTo(240, 44);
+  ctx.lineTo(240, 250);
+  ctx.lineTo(128, 356);
+  ctx.lineTo(16, 250);
+  ctx.closePath();
+  ctx.fillStyle = '#c8281e';
+  ctx.fill();
+  ctx.strokeStyle = '#f0c64a';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.fillStyle = '#a81f18';
+  ctx.fillRect(8, 20, 240, 26);
+  ctx.fillStyle = '#f6d55c';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 54px ' + FONT;
+  Array.from(text).forEach((ch, i) => ctx.fillText(ch, 128, 96 + i * 60));
+  ctx.strokeStyle = '#f0c64a';
+  ctx.lineWidth = 3;
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
+    const x = 16 + t * 224;
+    const y = t < 0.5 ? 250 + t * 212 : 356 - (t - 0.5) * 212;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + 18);
+    ctx.stroke();
+  }
   return clamp(c);
 }

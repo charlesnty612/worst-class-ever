@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { tinted } from './figureGeometry';
+import { PAL } from './palette';
 
 /**
  * 静态场景几何工具（2026-12-11 美术重构）。
@@ -96,6 +98,7 @@ export function cylX(
 /**
  * 竖褶窗帘：一张带正弦起伏的竖直薄片，褶深 depth、褶数 folds。
  * facing = 1 时朝 +x（走廊外墙），-1 时朝 -x（教室外墙）；宽度方向沿 z。
+ * rows = 竖向分段数：只有 1 段时整片是块硬板，下摆摆动看起来像门板在转；要摆动就传 6 左右。
  */
 export function curtainPanel(
   w: number,
@@ -106,8 +109,9 @@ export function curtainPanel(
   y: number,
   z: number,
   facing: 1 | -1,
+  rows = 1,
 ): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(w, h, folds * 6, 1);
+  const g = new THREE.PlaneGeometry(w, h, folds * 6, rows);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const u = pos.getX(i) / w + 0.5;
@@ -158,4 +162,52 @@ export class Batch {
     }
     this.buckets.clear();
   }
+}
+
+/**
+ * 给窗帘几何加逐顶点的摆动权重 `sway`：杆处 0、下摆 1（CurtainSway 每帧按它位移）。
+ * 同批的几何属性集必须一致，所以同一个合批 key 里的窗帘都要过这一遍。
+ */
+export function withSway(geo: THREE.BufferGeometry, topY: number, height: number): THREE.BufferGeometry {
+  const pos = geo.attributes.position;
+  const arr = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    arr[i] = Math.min(1, Math.max(0, (topY - pos.getY(i)) / height));
+  }
+  geo.setAttribute('sway', new THREE.BufferAttribute(arr, 1));
+  return geo;
+}
+
+/**
+ * 挂钟的静态部件（已上色）：表壳、表盘、刻度、时针、分针。
+ * dir = 1 朝 +z（教室前墙），-1 朝 -z（办公室后墙）。秒针是独立网格，由 update 驱动。
+ */
+export function clockParts(x: number, y: number, z: number, dir: 1 | -1): THREE.BufferGeometry[] {
+  const parts: THREE.BufferGeometry[] = [
+    tinted(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 32).rotateX(Math.PI / 2).translate(x, y, z), PAL.steelDark),
+    tinted(new THREE.CylinderGeometry(0.175, 0.175, 0.046, 32).rotateX(Math.PI / 2).translate(x, y, z + dir * 0.004), 0xfafaf5),
+  ];
+  for (let i = 0; i < 12; i++) {
+    const long = i % 3 === 0;
+    parts.push(
+      tinted(
+        new THREE.BoxGeometry(long ? 0.014 : 0.008, long ? 0.034 : 0.02, 0.006)
+          .translate(0, 0.15, 0)
+          .rotateZ((i / 12) * Math.PI * 2)
+          .translate(x, y, z + dir * 0.03),
+        PAL.steelDark,
+      ),
+    );
+  }
+  parts.push(
+    tinted(
+      new THREE.BoxGeometry(0.016, 0.1, 0.008).translate(0, 0.045, 0).rotateZ(-0.9).translate(x, y, z + dir * 0.032),
+      PAL.rubber,
+    ),
+    tinted(
+      new THREE.BoxGeometry(0.011, 0.145, 0.008).translate(0, 0.065, 0).rotateZ(2.2).translate(x, y, z + dir * 0.034),
+      PAL.rubber,
+    ),
+  );
+  return parts;
 }

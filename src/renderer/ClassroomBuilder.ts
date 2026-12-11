@@ -13,16 +13,19 @@ import {
 } from '../data/maps';
 import { CCTV_CAMERAS } from '../data/teachers';
 import type { ColliderBox } from '../types/game';
+import { CurtainSway, DustMotes } from './ambient';
 import { ellipsoid, merge, tinted } from './figureGeometry';
-import { PAL } from './palette';
-import { Batch, box, curtainPanel, cyl, cylX, cylZ, rbox, worldUV } from './staticGeo';
+import { PAL, SUN_DIR } from './palette';
+import { Batch, box, clockParts, curtainPanel, cyl, cylX, cylZ, rbox, withSway, worldUV } from './staticGeo';
 import {
   bannerTexture,
   blackboardReportTexture,
   blackboardTexture,
   ceilingTileTexture,
   curtainTexture,
+  dustTexture,
   lightShaftTexture,
+  lampGlowTexture,
   noticeBoardTexture,
   posterTexture,
   signTexture,
@@ -35,8 +38,17 @@ import {
   woodTexture,
 } from './textures';
 
+/**
+ * 吊顶材质：**不受光**。上一版是「受光 + map + emissiveMap」，教室补光（离天花板只有 0.3m）
+ * 和黑板灯（0.15m）会在板面上烧出一大块下面没有灯具的白斑。
+ * 导出出来是为了让测试钉住「不受光」这条。
+ */
+export function ceilingMaterial(tex: THREE.Texture): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({ color: 0xdedad0, map: tex });
+}
+
 export interface ClassroomView {
-  /** 每帧推进环境动画（吊扇慢转、挂钟秒针） */
+  /** 每帧推进环境动画（吊扇慢转、挂钟秒针、窗帘轻摆、光柱浮尘） */
   update(timeSec: number): void;
   dispose(): void;
 }
@@ -53,9 +65,9 @@ const WINDOW_W = 1.8;
 const WINDOW_H = 1.35;
 const WINDOW_Y0 = 0.98;
 
-/** 太阳方向（与 SceneRenderer 的 DirectionalLight 一致）：光从 +x 上方斜射进来。 */
-const SUN_DX = 10 / 12;
-const SUN_DZ = -0.5 / 12;
+/** 太阳方向：光从 +x 上方斜射进来，z 分量为 0（原因见 palette.ts 的 SUN_DIR）。 */
+const SUN_DX = SUN_DIR.dx;
+const SUN_DZ = SUN_DIR.dz;
 
 /** 确定性伪随机：绿植 / 粉笔的摆放每次一致。 */
 function seeded(seed: number): () => number {
@@ -72,7 +84,7 @@ function seeded(seed: number): () => number {
 /**
  * 教室 / 走廊 / 办公室外壳：地板、墙体、墙裙腰线、天花板与灯具、吊扇、窗与窗帘、暖气片、
  * 窗台绿植、门套与敞开的门扇、班级牌、黑板与板槽、粉笔盒、挂钟、喇叭、探头、后墙黑板报、
- * 讲台、公告栏、阳光光斑与光柱。
+ * 讲台、公告栏、阳光光斑与光柱、窗帘轻摆与光柱浮尘（ambient.ts）。
  *
  * 约束：**只画外观，不改任何碰撞**。墙体仍然直接由碰撞盒生成；所有装饰件要么贴墙
  * （凸出 ≤ 0.2m，人物碰撞半径 0.28m，镜头不会穿进去）、要么在天花板 / 2m 以上、
@@ -217,21 +229,12 @@ export function buildClassroom(scene: THREE.Scene, colliders: readonly ColliderB
   wainscotAlongZ(OFFICE.maxX, OFFICE.minZ, OFFICE.maxZ, -1, PAL.officePanel);
 
   // ---------- 天花板与灯具 ----------
-  // 天花板朝下，太阳光打不到背面：靠自发光模拟日光灯照亮，否则会变成一片暗灰。
-  // 矿棉板吊顶：贴图同时用作 map 与 emissiveMap —— 天花板靠自发光才不暗，
-  // 只给 map 的话板缝会被自发光冲掉，仍然是一片纯白。
+  // 矿棉板吊顶用**不受光**材质（2026-12-12 第二轮）：上一版是「受光 + map + emissiveMap」，
+  // 教室补光（离天花板只有 0.3m）和黑板灯（0.15m）会在板面上烧出一大块下面没有灯具的白斑。
+  // 吊顶的亮度本来就该是均匀的（灯盘自己发光），所以改成固定亮度，灯盘周围另贴一圈光晕交代「亮从哪来」。
   const addCeiling = (w: number, d: number, cx: number, cz: number): void => {
     const tex = own(ceilingTileTexture(w / 0.6, d / 0.6));
-    const mat = own(
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.95,
-        map: tex,
-        emissive: 0xfff8ee,
-        emissiveMap: tex,
-        emissiveIntensity: 0.5,
-      }),
-    );
+    const mat = own(ceilingMaterial(tex));
     const mesh = new THREE.Mesh(own(new THREE.PlaneGeometry(w, d)), mat);
     mesh.rotation.x = Math.PI / 2;
     mesh.position.set(cx, WALL_HEIGHT, cz);
@@ -244,11 +247,29 @@ export function buildClassroom(scene: THREE.Scene, colliders: readonly ColliderB
   const lampMat = own(
     new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6e0, emissiveIntensity: 1.7, roughness: 0.4 }),
   );
-  /** 日光灯盘：白色灯盘 + 两根灯管。alongZ = 灯管沿 z 方向。 */
+  // 灯盘在天花板上的光晕（加色贴花）：吊顶不受光之后，靠这圈光晕交代「亮从哪来」
+  const glowMat = own(
+    new THREE.MeshBasicMaterial({
+      map: own(lampGlowTexture()),
+      color: 0xfff3dc,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  /** 日光灯盘：白色灯盘 + 两根灯管 + 天花板光晕。alongZ = 灯管沿 z 方向。 */
   const addLamp = (x: number, z: number, alongZ: boolean): void => {
     const w = alongZ ? 0.22 : 1.32;
     const d = alongZ ? 1.32 : 0.22;
     paint(box(w, 0.04, d, x, WALL_HEIGHT - 0.02, z), PAL.frameWhite);
+    batch.add(
+      'lampGlow',
+      glowMat,
+      new THREE.PlaneGeometry(alongZ ? 1.3 : 2.7, alongZ ? 2.7 : 1.3)
+        .rotateX(Math.PI / 2)
+        .translate(x, WALL_HEIGHT - 0.004, z),
+    );
     for (const off of [-0.05, 0.05]) {
       const tube = alongZ
         ? cylZ(0.017, 1.22, 10, x + off, WALL_HEIGHT - 0.058, z)
@@ -350,7 +371,11 @@ export function buildClassroom(scene: THREE.Scene, colliders: readonly ColliderB
       batch.add(
         'curtain',
         curtainMat,
-        curtainPanel(0.36, 1.52, 0.055, 3, x + facing * 0.05, cy + 0.06, z + side * (WINDOW_W / 2 + 0.1), facing),
+        withSway(
+          curtainPanel(0.36, 1.52, 0.055, 3, x + facing * 0.05, cy + 0.06, z + side * (WINDOW_W / 2 + 0.1), facing, 6),
+          cy + 0.06 + 0.76,
+          1.52,
+        ),
       );
     }
     addRadiator(x, z, facing);
@@ -465,21 +490,7 @@ export function buildClassroom(scene: THREE.Scene, colliders: readonly ColliderB
   const clockX = roomCX + 3.1;
   const clockY = 2.5;
   const clockZ = ROOM.minZ + 0.04;
-  paint(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 32).rotateX(Math.PI / 2).translate(clockX, clockY, clockZ), PAL.steelDark);
-  paint(new THREE.CylinderGeometry(0.175, 0.175, 0.046, 32).rotateX(Math.PI / 2).translate(clockX, clockY, clockZ + 0.004), 0xfafaf5);
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    const long = i % 3 === 0;
-    paint(
-      new THREE.BoxGeometry(long ? 0.014 : 0.008, long ? 0.034 : 0.02, 0.006)
-        .translate(0, 0.15, 0)
-        .rotateZ(a)
-        .translate(clockX, clockY, clockZ + 0.03),
-      PAL.steelDark,
-    );
-  }
-  paint(new THREE.BoxGeometry(0.016, 0.1, 0.008).translate(0, 0.045, 0).rotateZ(-0.9).translate(clockX, clockY, clockZ + 0.032), PAL.rubber);
-  paint(new THREE.BoxGeometry(0.011, 0.145, 0.008).translate(0, 0.065, 0).rotateZ(2.2).translate(clockX, clockY, clockZ + 0.034), PAL.rubber);
+  for (const g of clockParts(clockX, clockY, clockZ, 1)) batch.add('paint', paintMat, g);
   const secondHand = new THREE.Mesh(
     own(tinted(new THREE.BoxGeometry(0.006, 0.16, 0.006).translate(0, 0.06, 0), PAL.red)),
     paintMat,
@@ -655,14 +666,35 @@ export function buildClassroom(scene: THREE.Scene, colliders: readonly ColliderB
   }
 
   batch.build(group, owned);
+
+  // 窗帘轻摆（合批后的窗帘网格逐顶点位移）与光柱浮尘（每扇窗 26 粒）
+  const curtainMesh = group.getObjectByName('curtain') as THREE.Mesh;
+  const sway = new CurtainSway(curtainMesh.geometry, 0.02);
+  const dust = new DustMotes(
+    WINDOW_ZS.map((z) => ({
+      x: ROOM.maxX - 0.04,
+      z,
+      y0: WINDOW_Y0,
+      height: WINDOW_H,
+      width: WINDOW_W,
+      count: 26,
+      sunDx: SUN_DX,
+      sunDz: SUN_DZ,
+    })),
+    own(dustTexture()),
+  );
+  group.add(dust.points);
   scene.add(group);
 
   return {
     update(timeSec: number): void {
       for (let i = 0; i < fans.length; i++) fans[i].rotation.y = timeSec * (2.2 + i * 0.15);
       secondHand.rotation.z = -Math.floor(timeSec) * ((Math.PI * 2) / 60);
+      sway.update(timeSec);
+      dust.update(timeSec);
     },
     dispose(): void {
+      dust.dispose();
       for (const o of owned) o.dispose();
       scene.remove(group);
     },

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { SkinId } from '../data/characters';
 import { createStudentParts, updateStudentParts, type StudentView } from './characters';
 import { createTeacherFigure } from './teacherFigure';
@@ -30,9 +31,14 @@ function makeRenderer(): THREE.WebGLRenderer {
   return renderer;
 }
 
-function baseScene(): THREE.Scene {
+function baseScene(env: THREE.Texture | null): THREE.Scene {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x2b3444);
+  // 与正局同一套环境贴图（SceneRenderer）：菜单里的皮肤预览和局内材质的反光一致
+  if (env) {
+    scene.environment = env;
+    scene.environmentIntensity = 0.32;
+  }
   scene.add(new THREE.HemisphereLight(0xfff6e8, 0x33415c, 1.1));
   const key = new THREE.DirectionalLight(0xfff1d6, 2.2);
   key.position.set(2.2, 3, -2.5);
@@ -43,10 +49,10 @@ function baseScene(): THREE.Scene {
   return scene;
 }
 
-function shotStudent(renderer: THREE.WebGLRenderer, skin: SkinId): string {
+function shotStudent(renderer: THREE.WebGLRenderer, skin: SkinId, env: THREE.Texture | null): string {
   let parts: ReturnType<typeof createStudentParts> | null = null;
   try {
-    const scene = baseScene();
+    const scene = baseScene(env);
     parts = createStudentParts(scene, 4);
     const view: StudentView = {
       id: 'stu_p0',
@@ -72,10 +78,10 @@ function shotStudent(renderer: THREE.WebGLRenderer, skin: SkinId): string {
   }
 }
 
-function shotTeacher(renderer: THREE.WebGLRenderer, skin: SkinId): string {
+function shotTeacher(renderer: THREE.WebGLRenderer, skin: SkinId, env: THREE.Texture | null): string {
   let fig: ReturnType<typeof createTeacherFigure> | null = null;
   try {
-    const scene = baseScene();
+    const scene = baseScene(env);
     fig = createTeacherFigure(skin);
     scene.add(fig.group);
     fig.update({ x: 0, y: 0, z: 0 }, 0, false, 0);
@@ -96,8 +102,14 @@ export function getSkinPreviews(): { student: Record<SkinId, string | null>; tea
   const student = {} as Record<SkinId, string | null>;
   const teacher = {} as Record<SkinId, string | null>;
   let renderer: THREE.WebGLRenderer | null = null;
+  let env: THREE.Texture | null = null;
+  let pmrem: THREE.PMREMGenerator | null = null;
+  let envScene: RoomEnvironment | null = null;
   try {
     renderer = makeRenderer();
+    pmrem = new THREE.PMREMGenerator(renderer);
+    envScene = new RoomEnvironment();
+    env = pmrem.fromScene(envScene, 0.04).texture;
   } catch {
     // 连一个上下文都开不出来（无 WebGL / 上下文配额耗尽）：六张全部走文字卡。
   }
@@ -109,10 +121,12 @@ export function getSkinPreviews(): { student: Record<SkinId, string | null>; tea
         teacher[skin] = null;
         continue;
       }
-      try { student[skin] = shotStudent(renderer, skin); } catch { student[skin] = null; }
-      try { teacher[skin] = shotTeacher(renderer, skin); } catch { teacher[skin] = null; }
+      try { student[skin] = shotStudent(renderer, skin, env); } catch { student[skin] = null; }
+      try { teacher[skin] = shotTeacher(renderer, skin, env); } catch { teacher[skin] = null; }
     }
   } finally {
+    pmrem?.dispose();
+    envScene?.dispose();
     renderer?.dispose();
     renderer?.forceContextLoss();
   }
