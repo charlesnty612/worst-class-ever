@@ -22,6 +22,12 @@
 - 菜单首屏 `App.tsx:78` 同步生成 6 张离屏快照（3 学生 + 3 老师，各建一个 WebGLRenderer 后 dispose）；低配机 / 移动端首屏阻塞**未实测**。
 - 设计文档与实现有两处不一致，本轮只记录、未改文档：① 2.3 写豆包围巾「学生模式染队友蓝」，实现始终用 `look.neckColor`（`characters.ts:628,634,697`），`tests/batch3_skins.test.ts:174` 断言红围巾仍在；② 4.7 数值表未列纸条传出 +9（实现为 54）。
 - D57 的验收证据（`_batch3_calibrate_round2_unified.log` 等探针日志与截图）仍在 worktree `.worktrees/feat-auto-20261211-7e8cd2f0` 的未跟踪文件里，未入库；删除该 worktree 前需先决定是否留档。
+
+### 部署（2026-12-11）
+- 原地更新同一站点 `node_id=472093057282578`（https://igglh051yfk8s.space.mcode.cn）：首页由 D56 的 `assets/index-CZicSFy3.js` 换成 D57 的 `assets/index-C0bCY636.js`（982,366 字节，HTTP 200，与本地构建逐字节一致）+ `assets/index-Bpd6Y5VA.css`（24,975 字节）；旧 D56 资源 404；线上包内已含双阵营皮肤持久化键与三款皮肤名。
+- 首次部署被 `validate_source` 拒绝：源码目录 550,123,541 字节 > 209,715,200 上限，元凶是仓库内的 `.worktrees/feat-auto-20261211-7e8cd2f0`（679M）。**`.gitignore` 追加 `.worktrees/`（提交 `53ea5ea`）对部署工具无效** —— 实测归档体积只涨了 12 字节（正好是新增那一行），说明它不读 `.gitignore`、只按名字跳过 `node_modules`。最终用 `git archive HEAD` 导出的已跟踪源码暂存副本（2,320,380 字节）作为 `source_path` 完成部署，暂存目录用完即删。
+- 遗留：只要该 worktree 还留在仓库内，后续每次部署都要重复「暂存副本」这一步，或先把 worktree 移出仓库 / 归档证据后删除。
+
 ## 未发布 — 学生与老师改「抽象玩偶」风格 + 学生外观按 id 随机（D56，2026-12-11）
 
 ### 变更
