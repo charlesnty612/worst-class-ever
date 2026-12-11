@@ -30,6 +30,12 @@ export interface World {
   readonly pranksters: readonly StudentEntity[];
   /** 玩家当前控制的捣蛋学生 */
   readonly activeStudent: StudentEntity;
+  /**
+   * 批 1：该学生的匍匐怀疑倍率（逐实体解析，禁止全局常量喂给全体学生）。
+   * 仅「学生模式 + 玩家所选奶娃 + 当前控制的 stu_p0」返回 0.75，其余（AI 队友/NPC/老师模式/classic）恒 1。
+   * 感知层只收返回值这个数值，不读 isPlayer/皮肤 id（Visibility 白名单不变）。
+   */
+  crawlingSuspicionMultFor(s: StudentEntity): number;
 
   pushEvent(ev: EngineEvent): void;
   addScore(delta: number): void;

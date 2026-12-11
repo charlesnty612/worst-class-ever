@@ -80,6 +80,13 @@ export function suspicionRate(
   visionRange: number,
   colliders: readonly ColliderBox[],
   smokes: readonly SmokeZone[],
+  /**
+   * 匍匐怀疑倍率（S1 奶娃桌底工 ×0.75）。这是调用方按已选皮肤解析出的**数值参数**，
+   * 不是身份字段：函数内部不读 isPlayer / activeTaskId / suspicionLevel（白名单不变），
+   * 缺省 1 = classic 经典路径。【合规记录 2026-12-11】设计文档 4.2 原写「仅该皮肤且
+   * isPlayer 时」——那会逼感知层读 isPlayer，与白名单测试冲突，故改为引擎侧解析后传入。
+   */
+  crawlingMult = 1,
 ): number {
   // 隐身喷雾：老师与监控都看不见（声波照常，所以听觉仍是威胁）
   if (s.invisibleTimer > 0) return 0;
@@ -111,7 +118,8 @@ export function suspicionRate(
   }
   const frac = seen / target.samples.length;
   const base = target.posture === 'walking' ? SUSPICION.walkingPerSec : SUSPICION.crawlingPerSec;
-  return base * frac * df;
+  const mult = target.posture === 'crawling' ? crawlingMult : 1;
+  return base * frac * df * mult;
 }
 
 /** 采样点中有多少个对 eye 可见（不考虑视锥，视锥由调用方判断）。 */

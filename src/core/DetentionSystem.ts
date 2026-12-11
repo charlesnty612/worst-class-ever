@@ -94,6 +94,16 @@ export class DetentionSystem {
     this.world.pushEvent({ type: 'detention_start', studentId: s.id, time: this.world.time });
   }
 
+  /**
+   * S2 豆姐哄人：给指定罚站者拘留计时 +5s（只延长尚未到期的罚站，不复活已退场者）。
+   * 目标选择与冷却/声波由引擎侧处理；这里只改计时并返回新值。
+   */
+  extendDetention(s: StudentEntity, bonusSec: number): number | null {
+    if (s.posture !== 'detention' || s.detentionTimer <= 0) return null;
+    s.detentionTimer += bonusSec;
+    return s.detentionTimer;
+  }
+
   /** 罚站位坐标（押送终点）。 */
   escortTarget(s: StudentEntity): { x: number; z: number } {
     return this.zoneOf(s);

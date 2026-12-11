@@ -3,6 +3,14 @@ import { SPECIAL_TASKS, type SpecialTaskDef } from '../data/tasks';
 import type { EngineEvent, SoundEvent, StudentEntity, Vec3 } from '../types/game';
 
 /** 特殊任务需要的引擎能力（只声明用得到的，避免与 World 循环依赖）。 */
+/** 纸条的皮肤速率（大肥鱼 ×1.25 ⇒ 写 2s 变 1.6s；仅玩家控制的实体传入）。 */
+export interface NoteSkinRates {
+  /** 写纸条速率倍率 */
+  rate?: number;
+  /** 传纸条声波响度附加（大肥鱼 +9，第二轮调参后口径） */
+  soundBonus?: number;
+}
+
 export interface SpecialTaskHost {
   readonly time: number;
   readonly pranksters: readonly StudentEntity[];
@@ -41,6 +49,8 @@ export class SpecialTasks {
   private readonly notes = new Map<string, NoteState>();
   private readonly holds = new Map<string, HoldState>();
   private readonly done = new Map<string, number>();
+  /** 最近一次 tick 传入的纸条皮肤速率（notePress 与 tick 同 tick 先行，沿用同一份；仅玩家实体会被 tick 到） */
+  private noteRates?: NoteSkinRates;
 
   constructor(private readonly host: SpecialTaskHost) {}
 
@@ -133,7 +143,7 @@ export class SpecialTasks {
     st.cooldown = def.cooldownSec ?? 0;
     this.bump(s, 'note');
     this.host.addScore(def.score);
-    this.host.emitSound(s.id, s.position, def.soundRadius ?? 4, def.soundLoudness ?? 45, 'note');
+    this.host.emitSound(s.id, s.position, def.soundRadius ?? 4, (def.soundLoudness ?? 45) + (this.noteRates?.soundBonus ?? 0), 'note');
     this.host.spawnNote(
       { x: s.position.x, y: s.position.y + 0.95, z: s.position.z },
       { x: target.position.x, y: target.position.y + 0.95, z: target.position.z },
@@ -152,7 +162,8 @@ export class SpecialTasks {
    * 每 tick 推进。
    * @param interact 该学生本 tick 是否按住 E（位置任务）
    */
-  tick(s: StudentEntity, dt: number, interact: boolean): void {
+  tick(s: StudentEntity, dt: number, interact: boolean, rates?: NoteSkinRates): void {
+    this.noteRates = rates;
     const ns = this.noteState(s);
     ns.cooldown = Math.max(0, ns.cooldown - dt);
     if (ns.writing) {
@@ -160,7 +171,7 @@ export class SpecialTasks {
         ns.writing = false;
         ns.seconds = 0;
       } else {
-        ns.seconds += dt;
+        ns.seconds += dt * (rates?.rate ?? 1);
         // 减一个极小量：固定步长累加 180 次 1/60 会得到 2.9999999999999996，
         // 直接比大小会让读条永远差最后一 tick（实测：粉笔盒调包与偷午饭都卡在这里）
         if (ns.seconds >= (SPECIAL_TASKS.note.writeSec ?? 2) - 1e-6) {
@@ -207,7 +218,7 @@ export class SpecialTasks {
   }
 
   /** HUD 用：当前可做的特殊任务、进度与操作提示。 */
-  describe(s: StudentEntity): { name: string; progress: number; hint: string } | null {
+  describe(s: StudentEntity, rates?: NoteSkinRates): { name: string; progress: number; hint: string } | null {
     const ns = this.noteState(s);
     const noteDef = SPECIAL_TASKS.note;
     const noteLeft = this.left(s, 'note');
@@ -215,7 +226,7 @@ export class SpecialTasks {
       if (ns.writing) {
         return {
           name: noteDef.name,
-          progress: ns.seconds / (noteDef.writeSec ?? 2),
+          progress: Math.min(1, ns.seconds / ((noteDef.writeSec ?? 2) / (rates?.rate ?? 1))),
           hint: '正在写纸条…（不抬手，老师看不出来）',
         };
       }

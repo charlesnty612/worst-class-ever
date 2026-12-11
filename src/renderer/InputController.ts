@@ -24,6 +24,7 @@ const HANDLED_KEYS = new Set([
   'Digit4',
   'Digit5',
   'KeyG',
+  'KeyX',
   'ShiftLeft',
   'ShiftRight',
   'KeyR',
@@ -63,6 +64,7 @@ export class InputController {
   private pendingEraser = false;
   private pendingArrest = false;
   private pendingPassNote = false;
+  private pendingSkin = false;
   private lastSwitchAt = -Infinity;
   private rightMouse = false;
   private expectingProgrammaticExit = false;
@@ -134,10 +136,11 @@ export class InputController {
   }
 
   /** 触摸一次性键（C 匍匐 / F 落座 / G 传纸条 / 道具槽 / 投掷；切人自带 400ms 防抖）。 */
-  pressTouch(code: 'KeyC' | 'KeyF' | 'KeyG' | 'Tab' | 'chalk' | 'eraser' | { itemSlot: number }): void {
+  pressTouch(code: 'KeyC' | 'KeyF' | 'KeyG' | 'KeyX' | 'Tab' | 'chalk' | 'eraser' | { itemSlot: number }): void {
     if (code === 'KeyC') this.pendingCrawl = true;
     else if (code === 'KeyF') this.pendingSit = true;
     else if (code === 'KeyG') this.pendingPassNote = true;
+    else if (code === 'KeyX') this.pendingSkin = true;
     else if (code === 'chalk') this.pendingChalk = true;
     else if (code === 'eraser') this.pendingEraser = true;
     else if (code === 'Tab') {
@@ -216,6 +219,7 @@ export class InputController {
       switchNext: this.pendingSwitch,
       useItem: this.pendingItem,
       passNote: this.pendingPassNote,
+      useSkin: this.pendingSkin,
       sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
       throwChalk: this.pendingChalk,
       throwEraser: this.pendingEraser,
@@ -230,6 +234,7 @@ export class InputController {
     this.pendingEraser = false;
     this.pendingArrest = false;
     this.pendingPassNote = false;
+    this.pendingSkin = false;
     return snap;
   }
 
@@ -253,6 +258,7 @@ export class InputController {
     this.pendingSwitch = false;
     this.pendingItem = -1;
     this.pendingPassNote = false;
+    this.pendingSkin = false;
     this.pendingChalk = false;
     this.pendingEraser = false;
     this.pendingArrest = false;
@@ -285,6 +291,7 @@ export class InputController {
     }
     if (e.code === 'KeyE') this.pendingArrest = true;
     if (e.code === 'KeyG') this.pendingPassNote = true;
+    if (e.code === 'KeyX') this.pendingSkin = true;
     const slot = ITEM_KEYS[e.code];
     if (slot !== undefined) this.pendingItem = slot;
   };

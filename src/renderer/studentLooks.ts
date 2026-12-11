@@ -57,6 +57,48 @@ export const HEAD_SHAPES = [
 ] as const;
 
 /** FNV-1a：外观变体只由 id 决定。 */
+/**
+ * 批 2 学生物种变体（与经典 look 正交）：只有「学生模式下当前控制的 stu_p0 本人」才带物种几何；
+ * AI 队友 / NPC / 老师模式全体学生一律 classic。路由判定在 characters.ts，变体定义在这里。
+ * 颜色避开蓝校服信号：奶娃黄、豆包深色+红围巾、大肥鱼浅天蓝（鲸蓝）+深蓝发；
+ * 队服件是唯一随 prankster 蓝校服体系的部件（胸前垂片），其余物种色保持可辨识。
+ */
+export type StudentSpecies = 'classic' | 'baby' | 'doubao' | 'fish';
+
+export interface SpeciesLook {
+  skin: number;
+  hair: number;
+  face: number;
+  top: number;
+  bottom: 'pants' | 'skirt';
+  pants: number;
+  shoeStyle: number;
+  neck: Neck;
+  neckColor: number;
+  glasses: number;
+  bellyVisible: boolean;
+  /** 队服白边垂片颜色（批 3 简化：白边压蓝身，蓝校服本体色不动）。 */
+  apronColor: number;
+}
+
+export const SPECIES_LOOKS: Record<Exclude<StudentSpecies, 'classic'>, SpeciesLook> = {
+  baby: {
+    skin: 0xf5d76e, hair: 0xf5d76e, face: 3, top: 0xf5d76e, bottom: 'pants', pants: 0x8a6d2f,
+    shoeStyle: 3, neck: 'none', neckColor: 0xf5d76e, glasses: 0, bellyVisible: true, apronColor: 0xf2f2ee,
+  },
+  doubao: {
+    skin: 0xf5d3b3, hair: 0x2a2422, face: 1, top: 0x343434, bottom: 'pants', pants: 0x2a2a2a,
+    shoeStyle: 0, neck: 'scarf', neckColor: 0xc0392b, glasses: 1, bellyVisible: false, apronColor: 0xf2f2ee,
+  },
+  fish: {
+    skin: 0xf5d3b3, hair: 0x3a7bd5, face: 1, top: 0xe8e8e4, bottom: 'skirt', pants: 0x3a7bd5,
+    shoeStyle: 1, neck: 'none', neckColor: 0x3a7bd5, glasses: 0, bellyVisible: true, apronColor: 0xf2f2ee,
+  },
+};
+
+/** 队服件颜色（批 3 起）：奶娃围兜位/大肥鱼鳍边巾改白边垂片，压住蓝校服本体色，让垂片本身可辨；蓝校服辨识信号（torso/sleeve）不动。 */
+export const TEAM_APRON_COLOR = 0xf2f2ee;
+
 export function hash(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) {

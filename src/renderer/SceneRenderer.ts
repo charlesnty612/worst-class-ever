@@ -19,7 +19,7 @@ import {
   type StudentParts,
   type StudentView,
 } from './characters';
-import { createTeacherFigure, type TeacherFigure } from './teacherFigure';
+import { createTeacherFigure, type TeacherFigure, type TeacherSkin } from './teacherFigure';
 import { createProjectileKit, createSmokePuffs, type ProjectileKit, type SmokePuffs } from './effects';
 import { createPostFx, type PostFx } from './postfx';
 
@@ -86,7 +86,8 @@ export class SceneRenderer {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
 
-  private readonly teacher: TeacherFigure;
+  private teacher: TeacherFigure;
+  private teacherSkin: TeacherSkin = 'classic';
   private readonly studentParts: StudentParts;
   private readonly ghostParts: StudentParts;
   private readonly office: OfficeView;
@@ -227,6 +228,22 @@ export class SceneRenderer {
     // 后处理：泛光 + 暗角 + 暖色校色，ACES 与 sRGB 交给 OutputPass。
     this.postFx = createPostFx(this.renderer, this.scene, this.camera);
     this.disposables.push(this.postFx);
+  }
+
+  /** 老师物种切换（批 3）：重建单个 figure 并即时释放旧 group；学生模式恒 classic，老师模式为玩家所选。 */
+  setTeacherSkin(skin: TeacherSkin): void {
+    if (skin === this.teacherSkin) return;
+    const visible = this.teacher.group.visible;
+    const old = this.teacher;
+    old.dispose();
+    this.teacher = createTeacherFigure(skin);
+    this.teacher.group.visible = visible;
+    this.scene.add(this.teacher.group);
+    this.teacherSkin = skin;
+  }
+
+  getTeacherSkin(): TeacherSkin {
+    return this.teacherSkin;
   }
 
   setSize(width: number, height: number): void {

@@ -6,6 +6,10 @@ import {
   BEANIE_STYLE,
   BODY_SHAPES,
   PRANKSTER_TOP,
+  SPECIES_LOOKS,
+  TEAM_APRON_COLOR,
+  type SpeciesLook,
+  type StudentSpecies,
   STUDENT_BASE,
   hash,
   studentDims,
@@ -15,9 +19,16 @@ import {
 } from './studentLooks';
 import {
   SCARF_TAIL_H,
+  apronGeometry,
+  babyFaceGeometry,
+  babyHairGeometry,
   bandageGeometry,
+  bellyGeometry,
   bowGeometry,
   collarGeometry,
+  doubaoBobGeometry,
+  fishHairGeometry,
+  fishTailGeometry,
   faceGeometries,
   glassesGeometries,
   hairGeometries,
@@ -33,6 +44,7 @@ import {
 } from './studentGeometry';
 
 export { hash, studentDims, studentLook, STUDENT_BASE };
+export type { SpeciesLook, StudentSpecies };
 export type { StudentDims, StudentLook };
 /** 兼容旧名：现在是基准尺寸，每个人再按自己的 look 缩放（见 studentDims）。 */
 export const STUDENT_DIMS = STUDENT_BASE;
@@ -51,6 +63,11 @@ export interface StudentView {
   isActive: boolean;
   /** 隐身喷雾生效中：画成半透明幽灵（感知层已判定老师看不见） */
   invisible: boolean;
+  /**
+   * 批 2 物种（仅 App 从引擎 stu_p0 本人写入；其余学生恒 undefined/classic）。
+   * 渲染层双保险：disguisePranksters 时或 isActive 时忽略，防泄漏给 AI 队友/NPC/老师模式。
+   */
+  species?: StudentSpecies;
 }
 
 export interface WalkState {
@@ -75,6 +92,14 @@ export interface StudentCounts {
   skirt: number;
   headphones: number;
   bandage: number;
+  /** 物种计数（babyFace/doubaoBob/fishHair/fishTail/belly/apron 各一份） */
+  babyFace: number;
+  babyHair: number;
+  doubaoBob: number;
+  fishHair: number;
+  fishTail: number;
+  belly: number;
+  apron: number;
 }
 
 export interface StudentParts {
@@ -103,6 +128,14 @@ export interface StudentParts {
   legs: THREE.InstancedMesh;
   headphones: THREE.InstancedMesh;
   bandage: THREE.InstancedMesh;
+  /** 批 2 物种网格（每帧至多 1 个 stu_p0 实例） */
+  babyFace: THREE.InstancedMesh;
+  babyHair: THREE.InstancedMesh;
+  doubaoBob: THREE.InstancedMesh;
+  fishHair: THREE.InstancedMesh;
+  fishTail: THREE.InstancedMesh;
+  belly: THREE.InstancedMesh;
+  apron: THREE.InstancedMesh;
   counts: StudentCounts;
   /** 步态状态（按 id 记录上一帧位置与步相），仅用于表现层动画 */
   walk: Map<string, WalkState>;
@@ -132,6 +165,13 @@ export function allStudentMeshes(parts: StudentParts): THREE.InstancedMesh[] {
     parts.legs,
     parts.headphones,
     parts.bandage,
+    parts.babyFace,
+    parts.babyHair,
+    parts.doubaoBob,
+    parts.fishHair,
+    parts.fishTail,
+    parts.belly,
+    parts.apron,
   ];
 }
 
@@ -203,6 +243,13 @@ export function createStudentParts(scene: THREE.Scene, pool: number, opacity = 1
     legs: make(limbGeometry(), pool * 4),
     headphones: make(headphonesGeometry(), pool, 0.5),
     bandage: make(bandageGeometry(), pool, 0.9, true),
+    babyFace: make(babyFaceGeometry(), pool, 0.4, true, false),
+    babyHair: make(babyHairGeometry(), pool, 0.55),
+    doubaoBob: make(doubaoBobGeometry(), pool, 0.55),
+    fishHair: make(fishHairGeometry(), pool, 0.55),
+    fishTail: make(fishTailGeometry(), pool),
+    belly: make(bellyGeometry(), pool, 0.82),
+    apron: make(apronGeometry(), pool, 0.7),
     counts: {
       face: face.map(() => 0),
       hair: hair.map(() => 0),
@@ -217,6 +264,13 @@ export function createStudentParts(scene: THREE.Scene, pool: number, opacity = 1
       skirt: 0,
       headphones: 0,
       bandage: 0,
+      babyFace: 0,
+      babyHair: 0,
+      doubaoBob: 0,
+      fishHair: 0,
+      fishTail: 0,
+      belly: 0,
+      apron: 0,
     },
     walk: new Map(),
     lastTime: null,
@@ -365,13 +419,29 @@ export function updateStudentParts(
   c.skirt = 0;
   c.headphones = 0;
   c.bandage = 0;
+  c.babyFace = 0;
+  c.babyHair = 0;
+  c.doubaoBob = 0;
+  c.fishHair = 0;
+  c.fishTail = 0;
+  c.belly = 0;
+  c.apron = 0;
   const dt = parts.lastTime === null ? 0 : time - parts.lastTime;
   parts.lastTime = time;
 
   for (const s of students) {
     if (s.isActive || s.posture === 'expelled' || n >= pool) continue;
 
-    const look = studentLook(s.id);
+    const look0 = studentLook(s.id);
+    // 批 2 物种路由（双保险）：仅「非控制中、未被伪装、stu_p0 本人、且带物种标记」才画物种。
+    // 第一人称玩家看不见自己（isActive 已在循环开头跳过），Tab 切走后 stu_p0 变回可见队友时物种出现；
+    // stu_p0 被 AI 接管（切走控制权）时 App 不再写入标记 ⇒ 自动熄灭。老师模式 disguisePranksters 时恒 classic。
+    const species: StudentSpecies =
+      !disguisePranksters && !s.isActive && s.id === 'stu_p0' && s.species && s.species !== 'classic' ? s.species : 'classic';
+    const sp: SpeciesLook | null = species === 'classic' ? null : SPECIES_LOOKS[species];
+    const look = sp
+      ? { ...look0, skin: sp.skin, hair: sp.hair, face: sp.face, top: sp.top, bottom: sp.bottom, pants: sp.pants, shoeStyle: sp.shoeStyle, neck: sp.neck, neckColor: sp.neckColor, glasses: sp.glasses, headphones: false, bandage: false }
+      : look0;
     const d = studentDims(look);
     const body = BODY_SHAPES[look.body];
     // 学生模式：捣蛋队友穿蓝校服（只改上衣与袖子），其余全部按 look 画
@@ -463,13 +533,34 @@ export function updateStudentParts(
       outM.multiplyMatrices(worldM, localM);
       parts.head.setMatrixAt(n, outM);
       parts.head.setColorAt(n, color.setHex(look.skin));
-      const fi = c.face[look.face]++;
-      parts.face[look.face].setMatrixAt(fi, outM);
-      parts.face[look.face].setColorAt(fi, color.setHex(0xffffff));
+      if (species === 'baby') {
+        const bf = c.babyFace++;
+        parts.babyFace.setMatrixAt(bf, outM);
+        parts.babyFace.setColorAt(bf, color.setHex(0xffffff));
+      } else {
+        const fi = c.face[look.face]++;
+        parts.face[look.face].setMatrixAt(fi, outM);
+        parts.face[look.face].setColorAt(fi, color.setHex(0xffffff));
+      }
       const hs = look.hairStyle;
-      const hi = c.hair[hs]++;
-      parts.hair[hs].setMatrixAt(hi, outM);
-      parts.hair[hs].setColorAt(hi, color.setHex(hs === BEANIE_STYLE ? look.beanie : look.hair));
+      // 物种头顶走专用网格；经典发型（含豆包波波下巴收齐）按 species 分支
+      if (species === 'baby') {
+        const i = c.babyHair++;
+        parts.babyHair.setMatrixAt(i, outM);
+        parts.babyHair.setColorAt(i, color.setHex(sp ? sp.hair : look.hair));
+      } else if (species === 'doubao') {
+        const i = c.doubaoBob++;
+        parts.doubaoBob.setMatrixAt(i, outM);
+        parts.doubaoBob.setColorAt(i, color.setHex(sp ? sp.hair : look.hair));
+      } else if (species === 'fish') {
+        const i = c.fishHair++;
+        parts.fishHair.setMatrixAt(i, outM);
+        parts.fishHair.setColorAt(i, color.setHex(sp ? sp.hair : look.hair));
+      } else {
+        const hi = c.hair[hs]++;
+        parts.hair[hs].setMatrixAt(hi, outM);
+        parts.hair[hs].setColorAt(hi, color.setHex(hs === BEANIE_STYLE ? look.beanie : look.hair));
+      }
       if (look.glasses > 0) {
         const gi = c.glasses[look.glasses - 1]++;
         parts.glasses[look.glasses - 1].setMatrixAt(gi, outM);
@@ -542,6 +633,18 @@ export function updateStudentParts(
         putOnChest(parts.scarfTail, j, torsoH / 2 - 0.03 - (tailH * neckS) / 2, 0.018, tailH / SCARF_TAIL_H, 0.042 * neckS);
         parts.scarfTail.setColorAt(j, color.setHex(look.neckColor));
       }
+      // 批 2 物种躯干件：肚皮与躯干同一实例矩阵（贴片几何已做在躯干上沿语义里，外推一层防 Z-fight）；
+      // 队服垂片挂胸前斜面（奶娃围兜位 / 大肥鱼鳍边巾），颜色走 prankster 蓝保队友信号。
+      if (sp && sp.bellyVisible) {
+        const bi = c.belly++;
+        putBox(parts.belly, bi, 0, cy, cz, d.torsoW, torsoH, d.torsoD, leanQ);
+        parts.belly.setColorAt(bi, color.setHex(species === 'baby' ? 0xf7ead0 : 0xe8f4ff));
+      }
+      if (species === 'baby' || species === 'fish') {
+        const ai = c.apron++;
+        putOnChest(parts.apron, ai, torsoH / 2 - 0.16, 0.02, 1);
+        parts.apron.setColorAt(ai, color.setHex(sp ? sp.apronColor : TEAM_APRON_COLOR));
+      }
       const [shY, shZ] = leanPoint(torsoH / 2 - 0.05, 0, lean);
       const [hdY, hdZ] = leanPoint(torsoH / 2 + STUDENT_BASE.headGap + d.headRy, 0, lean);
       return { shoulderY: cy + shY, shoulderZ: cz + shZ, headY: cy + hdY, headZ: cz + hdZ };
@@ -561,6 +664,11 @@ export function updateStudentParts(
         putBox(parts.skirt, i, x, y + 0.03, z, hipW, 0.27, depth);
       }
       parts.skirt.setColorAt(i, color.setHex(look.pants));
+      if (species === 'fish') {
+        const fi = c.fishTail++;
+        putBox(parts.fishTail, fi, x, y - 0.22, z + 0.22, hipW * 1.15, 0.34, depth, flat ? skirtQ : IDENTITY);
+        parts.fishTail.setColorAt(fi, color.setHex(look.pants));
+      }
     };
 
     if (s.posture === 'crawling') {
@@ -571,6 +679,12 @@ export function updateStudentParts(
       const ti = c.torso[look.body]++;
       putBox(parts.torso[look.body], ti, 0, 0.2, 0.08, d.torsoW, 0.56, d.torsoD, leanQ);
       parts.torso[look.body].setColorAt(ti, color.setHex(topColor));
+      // 趴姿肚皮：与躯干同矩阵同放平旋转（putTorso 只管坐/站，趴姿手写分支须单独补，否则匍匐时肚皮消失）
+      if (sp && sp.bellyVisible) {
+        const bi = c.belly++;
+        putBox(parts.belly, bi, 0, 0.2, 0.08, d.torsoW, 0.56, d.torsoD, leanQ);
+        parts.belly.setColorAt(bi, color.setHex(species === 'baby' ? 0xf7ead0 : 0xe8f4ff));
+      }
       // 领子 / 围巾跟着躯干一起放平（躯干的「上」此时朝前），否则这个实例会留在原点
       if (hasCollar) {
         const i = c.collar++;
@@ -762,6 +876,13 @@ export function updateStudentParts(
   parts.skirt.count = c.skirt;
   parts.headphones.count = c.headphones;
   parts.bandage.count = c.bandage;
+  parts.babyFace.count = c.babyFace;
+  parts.babyHair.count = c.babyHair;
+  parts.doubaoBob.count = c.doubaoBob;
+  parts.fishHair.count = c.fishHair;
+  parts.fishTail.count = c.fishTail;
+  parts.belly.count = c.belly;
+  parts.apron.count = c.apron;
   parts.shoulders.count = n * 2;
   parts.pelvis.count = n;
   parts.arms.count = n * 4;

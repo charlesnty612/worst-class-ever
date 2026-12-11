@@ -176,6 +176,7 @@ export function TouchControls({ input, onPause }: TouchControlsProps) {
       items: s.items,
       teacherItems: s.teacherItems,
       posture: s.posture,
+      skinAbility: s.skinAbility,
     })),
   );
   const teacher = hud.role === 'teacher';
@@ -274,6 +275,14 @@ export function TouchControls({ input, onPause }: TouchControlsProps) {
               onUp={() => input.setTouchNote(false)}
             />
             <TouchButton label='G' hint='写/传纸条' onDown={() => input.pressTouch('KeyG')} />
+            {hud.skinAbility && (
+              <TouchButton
+                label='哄人'
+                hint={hud.skinAbility.cooldown > 0 ? hud.skinAbility.cooldown.toFixed(0) + 's' : hud.skinAbility.hasTarget ? '+5s' : '无罚站'}
+                disabled={hud.skinAbility.cooldown > 0 || !hud.skinAbility.hasTarget}
+                onDown={() => input.pressTouch('KeyX')}
+              />
+            )}
             <TouchButton label='切人' hint='Tab' onDown={() => input.pressTouch('Tab')} />
             <TouchButton
               label='空格'

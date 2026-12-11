@@ -268,4 +268,5 @@ export type EngineEvent =
   | { type: 'roll_call'; studentIds: string[]; exposedIds: string[]; time: number }
   | { type: 'radar_on'; time: number }
   | { type: 'teacher_sleep'; time: number }
+  | { type: 'skin_comfort'; studentId: string; targetId: string; time: number }
   | { type: 'match_end'; winner: 'teacher' | 'prankster'; reason: string; time: number };

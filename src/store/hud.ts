@@ -60,6 +60,8 @@ export interface HudState {
   /** 雷达高亮剩余秒数 */
   radarTimer: number;
   specialTask: SpecialTaskHud | null;
+  /** S2 豆姐哄人状态（仅豆包承载者非空；老师模式恒 null，不泄露学生冷却） */
+  skinAbility: { cooldown: number; hasTarget: boolean } | null;
   difficulty: DifficultyLevel;
   teammates: TeammateHud[];
   /** 距板书硬约束超时的剩余秒数 */
@@ -98,6 +100,7 @@ export const INITIAL_HUD: HudState = {
   teacherItems: [],
   radarTimer: 0,
   specialTask: null,
+  skinAbility: null,
   difficulty: 'homeroom',
   teammates: [],
   boardDutyRemaining: 35,

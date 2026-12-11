@@ -35,6 +35,19 @@ import { ProjectileSystem, type HitTarget, type ProjectileHit } from './Projecti
 import { SoundBus } from './SoundBus';
 import { TaskSystem } from './TaskSystem';
 import { mulberry32 } from './rng';
+import { drawStudentNames } from '../data/studentNames';
+import {
+  BABY_SKILL,
+  BABY_TEACHER_SKILL,
+  DOUBAO_STUDENT_SKILL,
+  DOUBAO_TEACHER_SKILL,
+  FISH_SKILL,
+  FISH_TEACHER_SKILL,
+  isSkinId,
+  type SkinId,
+} from '../data/characters';
+import type { TaskSkinRates } from './TaskSystem';
+import type { NoteSkinRates } from './SpecialTasks';
 import type { World } from './World';
 import type {
   ColliderBox,
@@ -58,6 +71,11 @@ export interface MatchConfig {
   targetScore: number;
   difficulty: DifficultyLevel;
   seed: number;
+  /**
+   * 名字抽取专用种子。不传则回落到 seed（无头标定 / 测试可复现）；
+   * App 每开新一局传一个新值，让新局名字组合变化，且不扰动玩法随机流。
+   */
+  nameSeed?: number;
   /** false = 沙盒模式（没有老师 AI，也没有队友 AI），用于纯移动/碰撞测试 */
   teacherAI: boolean;
   /** 捣蛋学生人数（1~4）。1 = Slice 1 的单人局 */
@@ -68,6 +86,13 @@ export interface MatchConfig {
   playerSeat: number;
   /** AI 队友是否启用（false = 队友全程挂机，用于隔离测试） */
   teammateAI: boolean;
+  /**
+   * 批 1 皮肤开关（可选）。不传 = classic 经典路径（全部特有关闭，供标定与存量测试零漂移）。
+   * 学生皮肤仅当玩家「正控制 stu_p0」时对该实体生效；老师皮肤仅玩家老师生效。
+   * 老师模式下学生皮肤恒不生效（匿名硬规则）。
+   */
+  studentSkin?: SkinId;
+  teacherSkin?: SkinId;
 }
 
 export const DEFAULT_CONFIG: MatchConfig = {
@@ -131,6 +156,8 @@ export interface InputSnapshot {
   arrest: boolean;
   /** 老师模式：按住 R 在讲台写板书 */
   writeBoard: boolean;
+  /** S2 豆包学生（边沿）：X 键给最近的罚站队友 +5s。缺省 false；非豆包承载者按下无效。 */
+  useSkin?: boolean;
 }
 
 export const IDLE_INPUT: InputSnapshot = {
@@ -153,6 +180,7 @@ export const IDLE_INPUT: InputSnapshot = {
   throwEraser: false,
   arrest: false,
   writeBoard: false,
+  useSkin: false,
 };
 
 /** 「自由」= 可以被 Tab 切过去接管的状态。 */
@@ -162,7 +190,7 @@ export function isFreePosture(p: StudentEntity['posture']): boolean {
 
 // 名字是实体属性，不是 UI 代词：老师模式下四名捣蛋学生全是 AI，
 // 第一个若叫「你」，成绩单名册会出现「你：端坐」这种指代错乱（2026-12-09 浏览器验收发现）。
-const PRANKSTER_NAMES = ['大壮', '阿强', '小胖', '皮皮'];
+// 具体名单与抽名规则在 data/studentNames.ts（2026-12-11 改名批次）。
 const STUN_SECONDS = 2.5;
 
 function makeStudent(
@@ -257,10 +285,17 @@ export class GameEngine implements World {
   private pendingEraser = false;
   private pendingArrest = false;
   private pendingPassNote = false;
+  private pendingSkin = false;
+  /** S2 豆姐哄人冷却剩余（秒）：仅承载者路径读取/递减，classic 与其他皮肤恒 0 语义。 */
+  private skinCooldown = 0;
   /** 粉笔盒被调包后，老师下一次粉笔哑火（方案 §3.5）。 */
   private chalkDud = false;
   /** 三个特殊任务（只对玩家开放，D43）。 */
   private readonly special: SpecialTasks;
+  /** 批 1：解析后的玩家皮肤（非法/未传 = classic，undefined）。特有只读这里，禁止散落字面量判断。 */
+  readonly studentSkin: SkinId | undefined;
+  readonly teacherSkin: SkinId | undefined;
+
   /** 老师道具与点名用的独立随机流：绝不消耗课堂节拍的 world.rng。 */
   private readonly auxRng: () => number;
   /** 声源雷达在有效期内捕捉到的声波。 */
@@ -307,11 +342,18 @@ export class GameEngine implements World {
       ? this.config.playerSeat
       : prankSeats[0];
     const ordered = [playerSeat, ...prankSeats.filter((i) => i !== playerSeat)];
+    // 开局一次性抽名并写进实体 name。走独立种子流（^ 0x243f6a88），不消耗课堂节拍的
+    // this.rng，避免扰动已标定的老师 AI / 节拍；同局内名字不再变化，HUD、事件提示、
+    // 结算名单读同一个实体字段，因此处处一致。
+    const pranksterNames = drawStudentNames(
+      ordered.length,
+      mulberry32((this.config.nameSeed ?? this.config.seed) ^ 0x243f6a88),
+    );
 
     ordered.forEach((seatIdx, i) => {
       const s = makeStudent(
         'stu_p' + i,
-        PRANKSTER_NAMES[i] ?? '队友' + i,
+        pranksterNames[i] ?? '队友' + i,
         'prankster',
         i === 0,
         this.seats[seatIdx],
@@ -377,6 +419,9 @@ export class GameEngine implements World {
       endReason: '',
     };
 
+    // 批 1 皮肤解析：只认白名单 id（App 侧已校验，这里再兜底）；未传/非法一律 classic 无特有。
+    this.studentSkin = isSkinId(this.config.studentSkin) ? this.config.studentSkin : undefined;
+    this.teacherSkin = isSkinId(this.config.teacherSkin) ? this.config.teacherSkin : undefined;
     this.tasks = new TaskSystem(this);
     this.special = new SpecialTasks(this);
     this.auxRng = mulberry32(this.config.seed ^ 0x7f4a7c15);
@@ -624,6 +669,7 @@ export class GameEngine implements World {
             switchNext: input.switchNext || this.pendingSwitch,
             useItem: input.useItem >= 0 ? input.useItem : this.pendingItem,
             passNote: input.passNote || this.pendingPassNote,
+            useSkin: input.useSkin || this.pendingSkin,
             throwChalk: input.throwChalk || this.pendingChalk,
             throwEraser: input.throwEraser || this.pendingEraser,
             arrest: input.arrest || this.pendingArrest,
@@ -635,6 +681,7 @@ export class GameEngine implements World {
             switchNext: false,
             useItem: -1,
             passNote: false,
+            useSkin: false,
             throwChalk: false,
             throwEraser: false,
             arrest: false,
@@ -645,6 +692,7 @@ export class GameEngine implements World {
         this.pendingSwitch = false;
         this.pendingItem = -1;
         this.pendingPassNote = false;
+        this.pendingSkin = false;
         this.pendingChalk = false;
         this.pendingEraser = false;
         this.pendingArrest = false;
@@ -661,6 +709,7 @@ export class GameEngine implements World {
       if (input.switchNext) this.pendingSwitch = true;
       if (input.useItem >= 0) this.pendingItem = input.useItem;
       if (input.passNote) this.pendingPassNote = true;
+      if (input.useSkin) this.pendingSkin = true;
       if (input.throwChalk) this.pendingChalk = true;
       if (input.throwEraser) this.pendingEraser = true;
       if (input.arrest) this.pendingArrest = true;
@@ -675,6 +724,7 @@ export class GameEngine implements World {
     this.match.timeRemaining = Math.max(0, this.match.timeRemaining - dt);
     // 隐身喷雾与麻醉针的计时器统一在这里走，避免玩家 / AI 两条路径各写一份
     for (const s of this.pranksters) s.invisibleTimer = Math.max(0, s.invisibleTimer - dt);
+    this.skinCooldown = Math.max(0, this.skinCooldown - dt);
     this.teacher.sleepTimer = Math.max(0, this.teacher.sleepTimer - dt);
 
     const isTeacher = this.match.playerRole === 'teacher';
@@ -792,7 +842,10 @@ export class GameEngine implements World {
     const t = this.teacher;
     if (id === 'roll_call') {
       if (t.rollCallCooldown > 0) return;
-      t.rollCallCooldown = TEACHER_ITEMS.roll_call.cooldownSec;
+      // T2 豆包老师「加码点名」（批 3 接线）：仅玩家老师 doubao 时 3 人/25s/额外 15 体力；AI 老师不走道具入口，恒经典。
+      const t2 = this.teacherSkin === 'doubao';
+      t.rollCallCooldown = t2 ? DOUBAO_TEACHER_SKILL.rollCallCooldownSec : TEACHER_ITEMS.roll_call.cooldownSec;
+      if (t2) t.stamina = Math.max(0, t.stamina - DOUBAO_TEACHER_SKILL.extraStaminaCost);
       const pool = this.students.filter(
         (s) =>
           s.posture !== 'expelled' &&
@@ -802,7 +855,8 @@ export class GameEngine implements World {
       );
       const picked: StudentEntity[] = [];
       const exposed: string[] = [];
-      for (let i = 0; i < ITEM_EFFECT.rollCallCount && pool.length > 0; i++) {
+      const rollCallCount = t2 ? DOUBAO_TEACHER_SKILL.rollCallCount : ITEM_EFFECT.rollCallCount;
+      for (let i = 0; i < rollCallCount && pool.length > 0; i++) {
         const idx = Math.floor(this.auxRng() * pool.length);
         const s = pool.splice(idx, 1)[0];
         picked.push(s);
@@ -989,14 +1043,88 @@ export class GameEngine implements World {
     this.tasks.tick(s, dt, false);
   }
 
+  /**
+   * 玩家控制实体的皮肤速率（批 1）。门控：学生模式 + 该实体当前由玩家控制（isPlayer 随 setActive
+   * 切换）+ 本局已选皮肤。AI 队友/NPC 调用方不传 ⇒ classic 速率。S2 豆包学生批 1 无参数特有 ⇒ undefined。
+   */
+  /**
+   * 皮肤承载者门控（批 1 唯一归属判定）：学生模式 + 该实体当前由玩家控制 + stu_p0。
+   * 速度 / 任务速率 / 匍匐怀疑倍率三条路径全部走这里，禁止再用全局常量喂全体学生
+   * （2026-12-11 返工：原 crawlingSuspicionMult 全局字段会让 AI 队友与 NPC 一起打折）。
+   */
+  isSkinBearer(s: StudentEntity): boolean {
+    return this.match.playerRole === 'prankster' && s.isPlayer && s.id === 'stu_p0';
+  }
+
+  /** 逐实体匍匐怀疑倍率（World 接口）：仅承载者奶娃 0.75，其余恒 1。 */
+  crawlingSuspicionMultFor(s: StudentEntity): number {
+    return this.isSkinBearer(s) && this.studentSkin === 'baby' ? BABY_SKILL.crawlingSuspicionMult : 1;
+  }
+
+  private studentSkinRates(s: StudentEntity): TaskSkinRates | undefined {
+    if (!this.isSkinBearer(s)) return undefined;
+    if (this.studentSkin === 'baby')
+      return s.posture === 'crawling' ? { rate: BABY_SKILL.crawlTaskRate } : undefined;
+    if (this.studentSkin === 'fish') return { rate: FISH_SKILL.taskRate, soundBonus: FISH_SKILL.soundLoudnessBonus };
+    return undefined;
+  }
+
+  private noteSkinRates(s: StudentEntity): NoteSkinRates | undefined {
+    if (!this.isSkinBearer(s)) return undefined;
+    if (this.studentSkin === 'fish') return { rate: FISH_SKILL.taskRate, soundBonus: FISH_SKILL.soundLoudnessBonus };
+    return undefined;
+  }
+
+  /** 玩家学生移动速度（批 1）：奶娃站速 2.55/匍速 1.65，其余经典 BODY 速度。 */
+  private playerStudentSpeed(s: StudentEntity): number {
+    if (this.isSkinBearer(s) && this.studentSkin === 'baby') {
+      return s.posture === 'crawling' ? BABY_SKILL.crawlSpeed : BABY_SKILL.standingSpeed;
+    }
+    return s.posture === 'crawling' ? BODY.crawling.speed : BODY.standing.speed;
+  }
+
+  /**
+   * S2 豆姐哄人（主动新增）：仅豆包承载者、自由姿态、冷却归零且场上有罚站队友时生效。
+   * 最近（欧氏距离）的罚站队友拘留 +5s；无合法目标/冷却中直接忽略（不耗冷却、不发声）。
+   * 代价：自身位置发出 decoy 声波 70/6m（AI 老师听觉、雷达与板书打断阈值都按既有规则吃这声）。
+   * 不消耗任何随机流（目标确定性选择）。
+   */
+  private tryComfortTeammate(s: StudentEntity): void {
+    if (!this.isSkinBearer(s) || this.studentSkin !== 'doubao') return;
+    if (!isFreePosture(s.posture) || this.skinCooldown > 0) return;
+    let target: StudentEntity | null = null;
+    let best = Infinity;
+    for (const o of this.pranksters) {
+      if (o.id === s.id || o.posture !== 'detention' || o.detentionTimer <= 0) continue;
+      const d = Math.hypot(o.position.x - s.position.x, o.position.z - s.position.z);
+      if (d < best) { best = d; target = o; }
+    }
+    if (!target) return;
+    const after = this.detention.extendDetention(target, DOUBAO_STUDENT_SKILL.detentionBonusSec);
+    if (after === null) return;
+    this.skinCooldown = DOUBAO_STUDENT_SKILL.cooldownSec;
+    this.sound.emit(s.id, s.position, DOUBAO_STUDENT_SKILL.soundRadius, DOUBAO_STUDENT_SKILL.soundLoudness, 'decoy', this.time);
+    this.pushEvent({ type: 'skin_comfort', studentId: s.id, targetId: target.id, time: this.time });
+  }
+
+  /** S2 只读状态（HUD/触屏按钮用）：不是豆包承载者恒 available=false。 */
+  get skinAbility(): { available: boolean; cooldown: number; hasTarget: boolean } {
+    const s = this.active;
+    const available = this.match.playerRole === 'prankster' && this.isSkinBearer(s) && this.studentSkin === 'doubao';
+    const hasTarget = this.pranksters.some((o) => o.id !== s.id && o.posture === 'detention' && o.detentionTimer > 0);
+    return { available, cooldown: this.skinCooldown, hasTarget };
+  }
+
   private updatePlayerStudent(s: StudentEntity, input: InputSnapshot, dt: number): void {
     s.rotationY = input.yaw;
     s.isPeeking = input.peek && s.posture === 'crawling';
     s.isPretendingNote = input.note && s.posture === 'seated';
 
+    // S2 豆姐哄人（边沿）：与纸条同级，在姿态处理之前判定（自由姿态才生效）
+    if (input.useSkin) this.tryComfortTeammate(s);
     // 特殊任务（纸条 / 粉笔盒调包 / 偷午饭）：只对玩家开放（D43）
     if (input.passNote) this.special.notePress(s);
-    this.special.tick(s, dt, input.interact);
+    this.special.tick(s, dt, input.interact, this.noteSkinRates(s));
 
     if (
       input.useItem >= 0 &&
@@ -1034,7 +1162,7 @@ export class GameEngine implements World {
           this.tasks.tick(s, dt, false);
           return;
         }
-        this.tasks.tick(s, dt, input.interact);
+        this.tasks.tick(s, dt, input.interact, this.studentSkinRates(s));
         return;
       }
       case 'walking':
@@ -1058,6 +1186,7 @@ export class GameEngine implements World {
         }
 
         const spec = s.posture === 'crawling' ? BODY.crawling : BODY.standing;
+        const moveSpeed = this.playerStudentSpeed(s);
         const sin = Math.sin(input.yaw);
         const cos = Math.cos(input.yaw);
         let mx = -sin * input.forward + cos * input.strafe;
@@ -1066,13 +1195,13 @@ export class GameEngine implements World {
         if (len > 1e-6) {
           mx /= len;
           mz /= len;
-          const dist = spec.speed * dt;
+          const dist = moveSpeed * dt;
           const next = moveBody(s.position, spec.radius, spec.height, mx * dist, mz * dist, this.colliders);
           s.position.x = next.x;
           s.position.z = next.z;
         }
         s.position.y = floorHeightAt(s.position.x, s.position.z);
-        this.tasks.tick(s, dt, s.posture === 'crawling' && input.interact);
+        this.tasks.tick(s, dt, s.posture === 'crawling' && input.interact, this.studentSkinRates(s));
         return;
       }
     }
@@ -1110,10 +1239,17 @@ export class GameEngine implements World {
     }
 
     const sprinting = input.sprint && t.stamina > 0;
-    const speed =
-      (sprinting ? TEACHER_MOVE.sprint : TEACHER_MOVE.walk) *
-      (t.rageSpeedTimer > 0 ? STAMINA.rageSpeedMult : 1);
-    if (sprinting) t.stamina = Math.max(0, t.stamina - STAMINA.sprintPerSec * dt);
+    // 批 1 老师皮肤移动解析：T1 奶娃冲速 4.35/耗体 10.5（第二轮调参后口径）；T3 大肥鱼步 2.2/冲 3.95；其余经典。
+    const walkSpeed = this.teacherSkin === 'fish' ? FISH_TEACHER_SKILL.walkSpeed : TEACHER_MOVE.walk;
+    const sprintSpeed =
+      this.teacherSkin === 'baby'
+        ? BABY_TEACHER_SKILL.sprintSpeed
+        : this.teacherSkin === 'fish'
+          ? FISH_TEACHER_SKILL.sprintSpeed
+          : TEACHER_MOVE.sprint;
+    const sprintCost = this.teacherSkin === 'baby' ? BABY_TEACHER_SKILL.sprintCostPerSec : STAMINA.sprintPerSec;
+    const speed = (sprinting ? sprintSpeed : walkSpeed) * (t.rageSpeedTimer > 0 ? STAMINA.rageSpeedMult : 1);
+    if (sprinting) t.stamina = Math.max(0, t.stamina - sprintCost * dt);
 
     const sin = Math.sin(input.yaw);
     const cos = Math.cos(input.yaw);
@@ -1147,13 +1283,15 @@ export class GameEngine implements World {
     const facingBoard = Math.cos(input.yaw) >= 0.5;
     const writing = input.writeBoard && onPodium && facingBoard;
     t.isWritingBoard = writing;
+    const boardRegenPerSec = this.teacherSkin === 'fish' ? FISH_TEACHER_SKILL.boardRegenPerSec : STAMINA.boardRegenPerSec;
+    const boardWriteSec = this.teacherSkin === 'fish' ? FISH_TEACHER_SKILL.boardWriteSec : BOARD_DUTY.writeSec;
     if (writing) {
-      t.stamina = Math.min(t.maxStamina, t.stamina + STAMINA.boardRegenPerSec * dt);
+      t.stamina = Math.min(t.maxStamina, t.stamina + boardRegenPerSec * dt);
       t.boardWriteTime += dt;
       // lectureProgress 满 100 后无额外效果（方案 C15 指出原方案未定义，本轮定为纯表现）
       t.lectureProgress = Math.min(100, t.lectureProgress + (100 / 7 / BOARD_DUTY.writeSec) * dt);
       this.boardWriteAccum += dt;
-      if (this.boardWriteAccum >= BOARD_DUTY.writeSec) {
+      if (this.boardWriteAccum >= boardWriteSec) {
         this.boardWriteAccum = 0;
         t.boardDutyTimer = 0;
         this.boardOverdue = false;
@@ -1214,7 +1352,7 @@ export class GameEngine implements World {
       // 粉笔盒被调包后，这一次粉笔哑火：体力照扣、冷却照走，但不出手也不发 chalk_thrown
       const fired = this.spawnChalk(origin, velocity);
       t.stamina = Math.max(0, t.stamina - STAMINA.chalkCost);
-      t.chalkCooldown = CHALK.cooldownSec;
+      t.chalkCooldown = this.teacherSkin === 'baby' ? BABY_TEACHER_SKILL.chalkCooldownSec : CHALK.cooldownSec;
       if (fired) this.pushEvent({ type: 'chalk_thrown', time: this.time });
     } else {
       this.projectiles.spawn(kind, t.id, origin, velocity);
@@ -1293,7 +1431,8 @@ export class GameEngine implements World {
 
   /** 玩家老师当前这段板书的完成比例（UI 用）。 */
   get boardWriteProgress(): number {
-    return Math.min(1, this.boardWriteAccum / BOARD_DUTY.writeSec);
+    const sec = this.teacherSkin === 'fish' ? FISH_TEACHER_SKILL.boardWriteSec : BOARD_DUTY.writeSec;
+    return Math.min(1, this.boardWriteAccum / sec);
   }
 
   get isBoardDutyOverdue(): boolean {
@@ -1435,7 +1574,7 @@ export class GameEngine implements World {
 
   /** 当前可做的特殊任务（纸条 / 粉笔盒调包 / 偷午饭），UI 用。 */
   get specialTask(): { name: string; progress: number; hint: string } | null {
-    return this.match.playerRole === 'teacher' ? null : this.special.describe(this.active);
+    return this.match.playerRole === 'teacher' ? null : this.special.describe(this.active, this.noteSkinRates(this.active));
   }
 
   /** 当前姿态下可做的任务 id（UI 用；AI 不读）。 */

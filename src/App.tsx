@@ -3,12 +3,21 @@ import { buildColliders, buildDesks, SEAT_FACING_YAW } from './data/maps';
 import { BOARD_DUTY, TEACHERS } from './data/teachers';
 import { ITEMS, ITEM_SLOTS, TEACHER_ITEMS, TEACHER_ITEM_SLOTS, itemName } from './data/items';
 import { SPECIAL_TASKS, TASKS } from './data/tasks';
+import { randomMatchSeed, studentDisplayLabel } from './data/studentNames';
+import {
+  STUDENT_SKINS,
+  TEACHER_SKINS,
+  skinDisplayName,
+  type SkinId,
+} from './data/characters';
+import { readStoredSkin, SKIN_STORAGE_KEYS, writeStoredSkin } from './data/characters';
 import { AudioManager } from './audio/AudioManager';
 import { GameEngine, isFreePosture } from './core/GameEngine';
 import { isEscapeWindowOpen } from './core/DetentionSystem';
 import { CctvSystem } from './core/CctvSystem';
 import { InputController } from './renderer/InputController';
 import { SceneRenderer } from './renderer/SceneRenderer';
+import { getSkinPreviews } from './renderer/skinPreview';
 import { HudOverlay, POSTURE_LABEL } from './components/HudOverlay';
 import { TouchControls } from './components/TouchControls';
 import { INITIAL_HUD, useHud, type HudState } from './store/hud';
@@ -45,6 +54,8 @@ interface EndedState {
   difficulty: DifficultyLevel;
   stats: MatchStats;
   roster: Array<{ name: string; posture: StudentPosture; caughtCount: number }>;
+  /** 本局角色（仅玩家自己的皮肤显示名；classic 未选角时为空串不渲染） */
+  skinName: string;
 }
 
 const DIFFICULTY_ORDER: readonly DifficultyLevel[] = ['intern', 'homeroom', 'dean'];
@@ -60,6 +71,12 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
   const endedRef = useRef(false);
   const audioRef = useRef<AudioManager | null>(null);
+  /** 画布 effect 里创建的 renderer 句柄：选角时即时切老师 figure（不必等下一帧）。 */
+  const rendererRef = useRef<SceneRenderer | null>(null);
+  const [studentSkin, setStudentSkin] = useState<SkinId>(() => readStoredSkin(SKIN_STORAGE_KEYS.student));
+  /** 菜单 3D 快照（批 3）：双阵营各生成一次后缓存；一张失败只让该卡回退文字，不阻塞菜单。 */
+  const skinPreviews = useMemo(() => getSkinPreviews(), []);
+  const [teacherSkin, setTeacherSkin] = useState<SkinId>(() => readStoredSkin(SKIN_STORAGE_KEYS.teacher));
   const [matchKey, setMatchKey] = useState(0);
   const [role, setRole] = useState<PlayerRole>('prankster');
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('homeroom');
@@ -80,7 +97,14 @@ export default function App() {
 
   // 每开一局换一台新引擎；渲染循环只认 engineRef，不用重建渲染器
   useEffect(() => {
-    const engine = new GameEngine({ playerRole: role, difficulty });
+    // nameSeed 每局新取：新局名字重新抽组合；玩法种子仍走默认，标定随机流不受影响。
+    const engine = new GameEngine({
+      playerRole: role,
+      difficulty,
+      nameSeed: randomMatchSeed(),
+      studentSkin,
+      teacherSkin,
+    });
     engineRef.current = engine;
     endedRef.current = false;
     inputRef.current?.resetView(role === 'teacher' ? Math.PI : SEAT_FACING_YAW);
@@ -90,13 +114,14 @@ export default function App() {
       difficulty,
       targetScore: engine.match.targetPrankScore,
     });
-  }, [matchKey, role, difficulty]);
+  }, [matchKey, role, difficulty, studentSkin, teacherSkin]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     const renderer = new SceneRenderer(canvas, buildColliders(), buildDesks());
+    rendererRef.current = renderer;
     const input = new InputController(canvas);
     inputRef.current = input;
     const audio = new AudioManager();
@@ -151,10 +176,12 @@ export default function App() {
       toastTimer = window.setTimeout(() => setToast(null), 1400);
     };
 
+    // 显示名统一走 studentDisplayLabel：学生模式用实体名，老师模式只给座位号（不泄露身份）。
+    // HUD、事件提示、结算名单必须共用这一规则，不许各显示面自己拼名字。
     const labelOf = (engine: GameEngine, id: string): string => {
       const s = engine.findStudent(id);
       if (!s) return '同学';
-      return engine.match.playerRole === 'teacher' ? '座位 ' + (s.seatIndex + 1) : s.name;
+      return studentDisplayLabel(s, engine.match.playerRole);
     };
 
     /** 事件 → 提示文字。返回 null 的事件不打扰玩家。 */
@@ -209,6 +236,9 @@ export default function App() {
           return teacherMode ? null : '纸条传到 ' + labelOf(engine, ev.targetId) + ' 手里';
         case 'note_failed':
           return teacherMode ? null : '没有能传的队友，纸条作废';
+        case 'skin_comfort':
+          // 老师模式不提示：只给 seatNo，避免把「谁哄了谁」喂成身份信息（正经提示走学生显示）
+          return teacherMode ? '有人哄了罚站的队友（+5 秒）' : '你哄了 ' + labelOf(engine, ev.targetId) + '：罚站 +5 秒，自己发出声响——老师可能循声找来';
         case 'chalk_swapped':
           return teacherMode ? null : '粉笔盒调包成功：老师下一次粉笔哑火';
         case 'lunch_eaten':
@@ -357,6 +387,8 @@ export default function App() {
               };
             })
           : [];
+        // 批 3 老师外观同步：引擎是单一事实源（学生模式恒 classic，老师模式为玩家 teacherSkin）；setTeacherSkin 内部已做同值短路。
+        renderer.setTeacherSkin(teacherMode ? (engine.teacherSkin ?? 'classic') : 'classic');
         renderer.render({
           eye: engine.cameraEye(),
           yaw: input.yaw,
@@ -378,6 +410,8 @@ export default function App() {
             npcPose: st.npcPose,
             isActive: !teacherMode && st.id === s.id,
             invisible: st.invisibleTimer > 0,
+            // 批 2 物种标记：仅 stu_p0 本人带（引擎皮肤即外观皮肤，同源）；渲染层再按 disguise/isActive 关一次
+            species: !teacherMode && st.id === 'stu_p0' ? engine.studentSkin : undefined,
           })),
           projectiles: engine.projectiles.active,
           smokes: engine.smokes,
@@ -405,8 +439,10 @@ export default function App() {
               scoreByTask: { ...engine.stats.scoreByTask },
               tasksDone: { ...engine.stats.tasksDone },
             },
+            // 结算名单与局内显示同一规则：学生模式用名字，老师模式仍只看座位号。
+            skinName: skinDisplayName(engine.match.playerRole, engine.match.playerRole === 'teacher' ? engine.teacherSkin : engine.studentSkin) ?? '',
             roster: engine.pranksters.map((p) => ({
-              name: p.name,
+              name: studentDisplayLabel(p, engine.match.playerRole),
               posture: p.posture,
               caughtCount: p.caughtCount,
             })),
@@ -455,6 +491,7 @@ export default function App() {
               : [],
             radarTimer: teacherMode ? engine.teacher.radarTimer : 0,
             specialTask: teacherMode ? null : engine.specialTask,
+            skinAbility: teacherMode || !engine.skinAbility.available ? null : { cooldown: engine.skinAbility.cooldown, hasTarget: engine.skinAbility.hasTarget },
             difficulty: engine.match.difficulty,
             teammates: teacherMode ? [] : engine.pranksters.map((p) => ({
               id: p.id,
@@ -498,6 +535,7 @@ export default function App() {
       window.removeEventListener('resize', resize);
       input.dispose();
       renderer.dispose();
+      rendererRef.current = null;
       audio.dispose();
       audioRef.current = null;
       inputRef.current = null;
@@ -536,6 +574,25 @@ export default function App() {
     if (next === role && !ended) return;
     setEnded(null);
     setRole(next);
+    setMode('idle');
+    inputRef.current?.deactivateFallback();
+    inputRef.current?.setTouchMode(false);
+    setMatchKey((k) => k + 1);
+  };
+
+  /** 改角 = 重建引擎新局（与切阵营/难度同路径）；选择立即写入 localStorage，双阵营分别记忆。 */
+  const selectSkin = (next: SkinId): void => {
+    if (role === 'teacher') {
+      if (next === teacherSkin && !ended) return;
+      setTeacherSkin(next);
+      writeStoredSkin(SKIN_STORAGE_KEYS.teacher, next);
+      rendererRef.current?.setTeacherSkin(next);
+    } else {
+      if (next === studentSkin && !ended) return;
+      setStudentSkin(next);
+      writeStoredSkin(SKIN_STORAGE_KEYS.student, next);
+    }
+    setEnded(null);
     setMode('idle');
     inputRef.current?.deactivateFallback();
     inputRef.current?.setTouchMode(false);
@@ -585,6 +642,8 @@ export default function App() {
                 ended.durationSec.toFixed(0) +
                 's'}
             </div>
+
+            {ended.skinName && <div className='mt-1 text-[13px] opacity-85'>{'本局角色：' + ended.skinName}</div>}
 
             <div className='mt-4 text-[13px] font-semibold opacity-80'>作案明细</div>
             <table className='mt-1 w-full font-mono text-[13px]'>
@@ -723,8 +782,71 @@ export default function App() {
                 扮演严厉老师
               </button>
             </div>
+            {/* 批 1 选角卡（文字卡降级；3D 快照预览批 3）。窄屏纵向堆叠可滚动、桌面三列；触控区 ≥48px */}
+            <div className='w-full max-w-2xl'>
+              <div className='mb-2 text-center text-[13px] font-semibold opacity-85'>
+                {role === 'teacher' ? '选择老师角色' : '选择学生角色'}
+              </div>
+              <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
+                {(role === 'teacher' ? TEACHER_SKINS : STUDENT_SKINS).map((def) => {
+                  const selected = role === 'teacher' ? def.id === teacherSkin : def.id === studentSkin;
+                  return (
+                    <button
+                      key={def.id}
+                      type='button'
+                      aria-pressed={selected}
+                      onClick={() => selectSkin(def.id)}
+                      className={
+                        'cursor-pointer rounded-md border px-3 py-3 text-left text-white transition-colors ' +
+                        (isTouch ? 'min-h-[48px] ' : '') +
+                        (selected
+                          ? role === 'teacher'
+                            ? 'border-amber-300 bg-amber-700/70'
+                            : 'border-sky-300 bg-sky-700/70'
+                          : 'border-neutral-500 bg-black/40 hover:border-neutral-300')
+                      }
+                    >
+                      {(() => {
+                        const src = role === 'teacher' ? skinPreviews.teacher[def.id] : skinPreviews.student[def.id];
+                        return src ? (
+                          <img
+                            src={src}
+                            alt={def.displayName + ' 预览'}
+                            className='mb-2 h-28 w-full rounded-md object-contain'
+                            draggable={false}
+                          />
+                        ) : null;
+                      })()}
+                      <div className='text-[15px] font-semibold'>
+                        {def.displayName}
+                        {selected && <span className='ml-2 text-[12px] text-emerald-300'>● 当前</span>}
+                      </div>
+                      <div className='mt-1 text-[12px] opacity-85'>{def.intro}</div>
+                      <div className='mt-2 text-[12px]'>
+                        <span className='font-semibold text-amber-200'>{'特有 · ' + def.ability.name}</span>
+                      </div>
+                      <div className='mt-0.5 text-[12px] opacity-85'>{def.ability.hint}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className='mt-2 text-center text-[12px] opacity-70'>通用本事全员相同，特有能力看本事卡。</div>
+              <div className='mt-1 text-center text-[12px] text-sky-200/90'>
+                {role === 'teacher'
+                  ? teacherSkin === 'baby'
+                    ? '本局特有：冲刺更快、更省体力。'
+                    : teacherSkin === 'doubao'
+                      ? '本局特有：加码点名 3 人（冷却 25s，额外 -15 体力）。'
+                      : '本局特有：板书记得快、回体力多，走路却更慢。'
+                  : studentSkin === 'baby'
+                    ? '本局特有：桌底更快、玩手机更快，站立却更慢。'
+                    : studentSkin === 'doubao'
+                      ? '本局特有：按 X 给罚站队友 +5 秒（冷却 50s，自身发声）。'
+                      : '本局特有：任务做得更快，但声音更大。'}
+              </div>
+            </div>
             {hasMatchStarted && (
-              <div className='text-[12px] text-amber-300'>切换阵营或难度会放弃当前对局并重新开课</div>
+              <div className='text-[12px] text-amber-300'>切换阵营、难度或角色会放弃当前对局并重新开课</div>
             )}
             {isTouch ? (
               <button
@@ -759,11 +881,11 @@ export default function App() {
             <div className='max-w-2xl text-center text-[13px] opacity-85'>
               {isTouch
                 ? role === 'teacher'
-                  ? '左下摇杆移动 · 右侧拖动转视角（轻点＝扔粉笔）· 右下：粉笔 / 板擦 / E 逮捕 / 按住 R 板书（须面向黑板）/ 冲刺 / 1 点名册 / 2 雷达 · 右上暂停'
-                  : '左下摇杆移动 · 右侧拖动转视角 · 右下：按住 E 偷吃/开溜/救人 · F 落座/起身 · C 匍匐 · 按住 Q 探头 · 按住笔记 · G 纸条 · 切人 · 按住空格反省 · 摇杆上方 5 个道具 · 右上暂停'
+                  ? '左下摇杆移动 · 右侧拖动转视角（轻点＝扔粉笔）· 右下：粉笔 / 板擦 / E 逮捕 / 按住 R 板书（须面向黑板）/ 冲刺 / 1 点名册 / 2 雷达 · 右上暂停' + (teacherSkin === 'doubao' ? ' · 豆包老师加码点名 3 人（25s）' : teacherSkin === 'fish' ? ' · 大肥鱼老师：板书更快、走路更慢' : ' · 奶娃老师：冲刺更快、更省体力')
+                  : '左下摇杆移动 · 右侧拖动转视角 · 右下：按住 E 偷吃/开溜/救人 · F 落座/起身 · C 匍匐 · 按住 Q 探头 · 按住笔记 · G 纸条 · 切人 · 按住空格反省 · 摇杆上方 5 个道具 · 右上暂停' + (studentSkin === 'baby' ? ' · 奶娃桌底更快' : studentSkin === 'fish' ? ' · 大肥鱼任务更快但更响' : ' · 豆包点「哄人」给罚站队友 +5s')
                 : role === 'teacher'
-                  ? 'WASD 移动 · Shift 冲刺 · 左键粉笔 · 右键黑板擦 · E 逮捕被击晕者 · 面向黑板按住 R 板书 · 1 点名册 · 2 声源雷达 · ESC 暂停'
-                  : 'WASD 移动 · F 落座/起身 · C 匍匐/起身 · Q 微探头 · E 偷吃/开溜/拍肩救人 · 右键记笔记 · Tab 切人 · G 写/传纸条 · 1~5 道具 · ESC 暂停'}
+                  ? 'WASD 移动 · Shift 冲刺 · 左键粉笔 · 右键黑板擦 · E 逮捕被击晕者 · 面向黑板按住 R 板书 · 1 点名册 · 2 声源雷达 · ESC 暂停' + (teacherSkin === 'doubao' ? ' · 豆包老师加码点名 3 人（25s）' : teacherSkin === 'fish' ? ' · 大肥鱼板书 3.2s 一段' : ' · 奶娃老师冲刺更省体力')
+                  : 'WASD 移动 · F 落座/起身 · C 匍匐/起身 · Q 微探头 · E 偷吃/开溜/拍肩救人 · 右键记笔记 · Tab 切人 · G 写/传纸条 · 1~5 道具 · ESC 暂停' + (studentSkin === 'baby' ? ' · 奶娃桌底更快' : studentSkin === 'fish' ? ' · 大肥鱼任务更快但更响' : ' · 豆包按 X 哄罚站队友 +5s')}
             </div>
           </div>
         </div>

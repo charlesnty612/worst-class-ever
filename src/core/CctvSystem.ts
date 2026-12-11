@@ -65,6 +65,7 @@ export class CctvSystem {
         cam.range,
         this.world.colliders,
         this.world.smokes,
+        this.world.crawlingSuspicionMultFor(hypo),
       );
       if (rate > 0) return true;
     }
@@ -100,6 +101,7 @@ export class CctvSystem {
           cam.range,
           this.world.colliders,
           this.world.smokes,
+          this.world.crawlingSuspicionMultFor(s),
         );
         if (rate <= 0) continue;
         s.suspicionLevel = Math.min(100, s.suspicionLevel + rate * step);

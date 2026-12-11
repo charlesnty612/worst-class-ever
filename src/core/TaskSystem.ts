@@ -9,6 +9,14 @@ interface TaskState {
   wasDoing: boolean;
 }
 
+/** 皮肤对普通任务的影响（由引擎按「玩家所选皮肤 + 当前控制该实体」解析后传入；缺省 = classic 无特有）。 */
+export interface TaskSkinRates {
+  /** 进度速率倍率（>1 更快） */
+  rate?: number;
+  /** 任务声波响度附加 */
+  soundBonus?: number;
+}
+
 /**
  * 任务系统：每个学生一份进度。进度可分段——中途松手不会丢进度，
  * 但每次松手身体姿势都会复原（手放回桌面 / 抬头）。
@@ -34,11 +42,22 @@ export class TaskSystem {
     return null;
   }
 
-  /** @param active 该学生本 tick 是否按住 E */
-  tick(s: StudentEntity, dt: number, active: boolean): void {
+  /**
+   * @param active 该学生本 tick 是否按住 E
+   * @param rates 皮肤速率/响度调整（仅玩家控制的实体传入；AI 与 classic 一律缺省）
+   */
+  tick(s: StudentEntity, dt: number, active: boolean, rates?: TaskSkinRates): void {
     const st = this.stateOf(s);
     const taskId = TaskSystem.taskFor(s.posture);
     const task = taskId ? TASKS[taskId] : null;
+    // 经典路径：rate=1、bonus=0 时与原实现等价（标定零漂移）
+    const rate = rates?.rate ?? 1;
+    const soundBonus = rates?.soundBonus ?? 0;
+    // 速率只作用在进度累加（seconds += dt*rate）一处：完成阈值与进度分母都用原生 durationSec。
+    // 若再对阈值除以 rate 会双重生效（×1.2 变 ×1.44，实测奶娃手机 250 tick 而非名义 300）。
+    // 完成判定保持原样 `>= durationSec`（不加 epsilon）：加 -1e-9 会让经典路径提前 1 tick 完成、
+    // 污染已标定的 6500/3000 门（2026-12-11 全量复跑实测：不谨慎下限 8280<8450、完美老师胜场 4<5）。
+    const effectiveDuration = task ? task.durationSec : 0;
 
     if (!active || !task) {
       if (st.wasDoing) {
@@ -51,7 +70,7 @@ export class TaskSystem {
       // 换姿态时进度清零：端坐的吃面进度不该带进桌底玩手机
       if (taskId !== st.taskId) st.seconds = 0;
       st.taskId = taskId;
-      s.taskProgress = task ? (st.seconds / task.durationSec) * 100 : 0;
+      s.taskProgress = task ? (st.seconds / effectiveDuration) * 100 : 0;
       return;
     }
 
@@ -66,7 +85,9 @@ export class TaskSystem {
     s.handRaised = task.posture === 'seated';
     s.headLowered = task.posture === 'crawling';
 
-    st.seconds += dt;
+    // seconds 是「进度秒」（可被速率放大）；soundAcc 必须按真实秒走——
+    // 皮肤只加速进度与响度，不加密声波节拍（否则 S3 偷吃的声波次数会被悄悄改多）。
+    st.seconds += dt * rate;
     st.soundAcc += dt;
     if (task.soundIntervalSec > 0 && st.soundAcc >= task.soundIntervalSec) {
       st.soundAcc -= task.soundIntervalSec;
@@ -74,14 +95,14 @@ export class TaskSystem {
         s.id,
         s.position,
         task.soundRadius,
-        task.soundLoudness,
+        task.soundLoudness + soundBonus,
         task.soundTag,
         this.world.time,
       );
       this.world.pushEvent({ type: 'bite', studentId: s.id, time: this.world.time });
     }
 
-    if (st.seconds >= task.durationSec) {
+    if (st.seconds >= effectiveDuration) {
       st.seconds = 0;
       st.soundAcc = 0;
       s.activeTaskId = null;
@@ -98,7 +119,7 @@ export class TaskSystem {
         time: this.world.time,
       });
     }
-    s.taskProgress = (st.seconds / task.durationSec) * 100;
+    s.taskProgress = (st.seconds / effectiveDuration) * 100;
   }
 
   reset(s: StudentEntity): void {

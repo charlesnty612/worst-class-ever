@@ -128,7 +128,7 @@ function TopCenterHud() {
             <div className='h-full bg-emerald-400' style={{ width: hud.boardWriteProgress * 100 + '%' }} />
           </div>
           <div className='mt-1 text-[12px] opacity-85'>
-            {hud.teacherWriting ? '板书中：体力恢复，学生可能趁机开溜' : '每 35 秒写完一段 4 秒板书 · 面向黑板按住 R'}
+            {hud.teacherWriting ? '板书中：体力恢复，学生可能趁机开溜' : '每 35 秒写完一段板书 · 面向黑板按住 R'}
           </div>
           <div className='mt-1 text-[12px]'>{'老师体力 ' + hud.teacherStamina.toFixed(0) + ' / 100'}</div>
         </>
@@ -164,6 +164,7 @@ function BottomHud() {
       taskName: s.taskName,
       taskProgress: s.taskProgress,
       specialTask: s.specialTask,
+      skinAbility: s.skinAbility,
       items: s.items,
       posture: s.posture,
       detentionTimer: s.detentionTimer,
@@ -241,6 +242,19 @@ function BottomHud() {
           </div>
         ))}
       </div>
+
+      {hud.skinAbility && (
+        <div className='mt-2 rounded border border-pink-300/40 bg-pink-500/10 px-2 py-1 text-[12px]'>
+          <span className='text-pink-200'>豆姐哄人</span>
+          <span className='ml-2 opacity-85'>
+            {hud.skinAbility.cooldown > 0
+              ? hud.skinAbility.cooldown.toFixed(0) + 's 后可用'
+              : hud.skinAbility.hasTarget
+                ? '按 X 给罚站队友 +5s（自身发声 70）'
+                : '暂无罚站队友'}
+          </span>
+        </div>
+      )}
 
       {hud.posture === 'seated' && (
         <div className='mt-1 text-[12px] opacity-80'>按住 E 偷吃 · 右键假装记笔记 · F 起身</div>
@@ -340,6 +354,7 @@ function CompactHud() {
       caughtCount: s.caughtCount,
       activeName: s.activeName,
       specialTask: s.specialTask,
+      skinAbility: s.skinAbility,
       teammates: s.teammates,
       boardDutyRemaining: s.boardDutyRemaining,
       boardWriteProgress: s.boardWriteProgress,
@@ -403,7 +418,14 @@ function CompactHud() {
             </div>
           )}
           <div className='opacity-85'>
+            {hud.skinAbility && (
+            <div className='text-pink-300'>
+              {'豆姐哄人 ' + (hud.skinAbility.cooldown > 0 ? hud.skinAbility.cooldown.toFixed(0) + 's' : hud.skinAbility.hasTarget ? '可点「哄人」+5s' : '无罚站队友')}
+            </div>
+          )}
+          <div className='opacity-85'>
             {hud.teammates.map((t) => t.name + (t.isActive ? '(你)' : '') + ' ' + POSTURE_LABEL[t.posture]).join(' · ')}
+          </div>
           </div>
         </>
       )}

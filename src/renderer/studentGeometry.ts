@@ -382,6 +382,89 @@ export function bandageGeometry(): THREE.BufferGeometry {
     .translate(0, 0, -1.03);
 }
 
+/**
+ * ── 批 2 物种几何（只给 stu_p0 本人，程序化抽象转化，不描原图、不带品牌字标）──
+ * 奶娃（A 黄胖奶蛙方向）：黄身米肚 + 龅牙大口脸；头顶用双眼球凸起 + 小发卷代替头发。
+ * 豆包（日常豆姐方向）：短波波发壳（下巴收齐）+ 大眼笑脸腮红 + 红围巾走现有围巾槽位（几何零新增）。
+ * 大肥鱼（鲸鱼娘方向，只取通用元素）：蓝发鲸鳍 + 蓝白肚皮 + 鱼尾摆裙；不逐点复刻社区原图构图。
+ * 坐标口径与现有几何一致：头相关在单位球（-z 朝前），身体相关用单位躯干/真实尺寸。
+ */
+const TOOTH = 0xffffff;
+
+/** 奶娃脸：大圆绿眼倾向（眼色由实例覆盖时另行处理）+ 龅牙大口。编号 6（避开 0~5 经典脸）。 */
+export function babyFaceGeometry(): THREE.BufferGeometry {
+  const p: THREE.BufferGeometry[] = [];
+  for (const sx of [1, -1]) {
+    p.push(tinted(ellipsoid(0.2, 0.22, 0.08, sx * 0.37, 0.1, faceZ(0.37, 0.1) - 0.02, 12, 10), 0x2e7d32));
+    p.push(tinted(ellipsoid(0.07, 0.08, 0.04, sx * 0.37 + 0.06, 0.16, faceZ(0.37, 0.1) - 0.09, 6, 4), SHINE));
+    p.push(tinted(new THREE.BoxGeometry(0.26, 0.05, 0.05).translate(sx * 0.37, 0.42, faceZ(0.37, 0.42) - 0.02), BROW));
+  }
+  // 大口：深色口腔轮廓 + 上排两颗龅牙（奶蛙辨识点，抽象化处理）
+  p.push(tinted(ellipsoid(0.34, 0.2, 0.07, 0, -0.42, faceZ(0, -0.42) - 0.01, 14, 10), MOUTH_DARK));
+  for (const sx of [1, -1]) {
+    p.push(tinted(new THREE.BoxGeometry(0.12, 0.16, 0.04).translate(sx * 0.13, -0.3, faceZ(0.13, -0.3) - 0.06), TOOTH));
+  }
+  return merge(p);
+}
+
+/** 奶娃头顶：双眼球凸起 + 头顶小卷（替代头发；黄色与头同色，靠轮廓辨识）。 */
+export function babyHairGeometry(): THREE.BufferGeometry {
+  const p: THREE.BufferGeometry[] = [];
+  for (const sx of [1, -1]) {
+    p.push(ellipsoid(0.34, 0.34, 0.34, sx * 0.42, 0.82, -0.25, 10, 8));
+  }
+  p.push(new THREE.TorusGeometry(0.22, 0.09, 6, 12).rotateX(0.5).translate(0, 1.12, 0.1));
+  return merge(p);
+}
+
+/** 物种躯干肚皮：单位躯干正面贴片（米肚/鲸肚），实例矩阵与躯干共用，颜色走实例色。 */
+export function bellyGeometry(): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(0.78, 14, 10, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.22);
+  return g.rotateX(-Math.PI * 0.62).translate(0, -0.18, -0.3);
+}
+
+/**
+ * 豆包波波头：红色围巾走现有 scarf/scarfTail 槽位（part 色在 characters.ts 覆盖）。
+ * 这里只补「下巴收齐」的发壳——现有波波头（发型 2）在下巴处敞开会露脖子，
+ * 豆包款用下摆收紧的椭球壳把下巴包住，形成短波波轮廓。
+ */
+export function doubaoBobGeometry(): THREE.BufferGeometry {
+  return merge([
+    cap(0.52),
+    tuft(0.68, 0.24, 0.24, 0, 0.72, -0.7),
+    ellipsoid(1.16, 0.95, 1.06, 0, -0.28, 0.28, 16, 12),
+    ellipsoid(1.02, 0.55, 0.95, 0, -0.78, 0.18, 14, 10),
+  ]);
+}
+
+/** 大肥鱼鲸鳍发簇：蓝发壳 + 两侧鲸鳍 + 前额背鳍（通用元素，不复刻原图服装构图）。 */
+export function fishHairGeometry(): THREE.BufferGeometry {
+  const fin = (sx: number): THREE.BufferGeometry =>
+    ellipsoid(0.16, 0.55, 0.42, sx * 1.08, 0.1, 0.15, 10, 8).rotateZ(sx * -0.35);
+  return merge([
+    cap(0.5),
+    tuft(0.68, 0.26, 0.26, 0, 0.72, -0.68),
+    fin(1),
+    fin(-1),
+    ellipsoid(0.22, 0.42, 0.3, 0, 1.05, 0.35, 10, 8).rotateX(0.3),
+  ]);
+}
+
+/** 大肥鱼鱼尾摆裙：裙摆后侧下垂的尾鳍片（复用 skirt 槽位同矩阵，颜色走裙色）。 */
+export function fishTailGeometry(): THREE.BufferGeometry {
+  const blade = (sx: number): THREE.BufferGeometry =>
+    ellipsoid(0.5, 0.62, 0.14, sx * 0.42, -0.55, 1.1, 12, 8).rotateZ(sx * 0.45);
+  return merge([blade(1), blade(-1), ellipsoid(0.34, 0.4, 0.16, 0, -0.45, 1.25, 10, 8)]);
+}
+
+/** 队服件（奶娃围兜位 / 大肥鱼鳍边巾）：胸前垂片，真实尺寸，贴躯干斜面由 characters.ts 摆放。 */
+export function apronGeometry(): THREE.BufferGeometry {
+  return merge([
+    new THREE.BoxGeometry(0.16, 0.2, 0.025).translate(0, -0.02, 0),
+    new THREE.BoxGeometry(0.2, 0.045, 0.03).translate(0, 0.1, 0),
+  ]);
+}
+
 /** 4 种鞋（真实尺寸，颜色烘进顶点色）：黑 / 白 / 红运动鞋 + 棕靴子。 */
 export function shoeGeometries(): THREE.BufferGeometry[] {
   return [

@@ -198,6 +198,7 @@ export class TeacherAI {
         this.cfg.visionRange,
         this.world.colliders,
         this.world.smokes,
+        this.world.crawlingSuspicionMultFor(s),
       );
       if (rate > 0) s.suspicionLevel = Math.min(100, s.suspicionLevel + rate * dt);
       else s.suspicionLevel = Math.max(0, s.suspicionLevel - SUSPICION.decayPerSec * dt);
